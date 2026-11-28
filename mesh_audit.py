@@ -5,6 +5,7 @@ import math
 import stat
 import sys
 from fractions import Fraction
+from itertools import zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ AXES = "xyz"
 PROBE_TOLERANCE_MM = 1e-8
 SECTION_TOLERANCE_MM = 1e-8
 SECTION_COUNTS = ("closed_loops", "islands", "holes")
+SECTION_BOUND_FIELDS = (("Island", "island_bounds_mm"), ("Hole", "hole_bounds_mm"))
 
 
 def parse_z_list(raw: str | None, z_min: float, z_max: float, step: float) -> list[float]:
@@ -212,7 +214,9 @@ def point_in_contour(point: np.ndarray, ring: np.ndarray) -> bool:
     return bool(np.count_nonzero(x_intersections > x) % 2)
 
 
-def count_islands_and_holes(section: trimesh.path.Path3D) -> tuple[int | None, int | None]:
+def section_feature_bounds(
+    section: trimesh.path.Path3D,
+) -> tuple[list[dict[str, float]] | None, list[dict[str, float]] | None]:
     if not section.paths or not section.is_closed:
         return None, None
     rings = [path[:, :2] for path in section.discrete]
@@ -227,15 +231,28 @@ def count_islands_and_holes(section: trimesh.path.Path3D) -> tuple[int | None, i
 
     minima = np.array([ring.min(axis=0) for ring in rings])
     maxima = np.array([ring.max(axis=0) for ring in rings])
-    holes = 0
+    bounds_by_kind = ([], [])
     for index, ring in enumerate(rings):
         encloses_bounds = np.all((minima <= minima[index]) & (maxima >= maxima[index]), axis=1)
         encloses_bounds[index] = False
         # With disjoint boundaries, any vertex can test ring containment.
         # Every enclosing contour toggles whether the interior is solid.
         depth = sum(point_in_contour(ring[0], rings[outer]) for outer in np.flatnonzero(encloses_bounds))
-        holes += depth % 2
-    return len(rings) - holes, holes
+        bounds_by_kind[depth % 2].append((*minima[index], *maxima[index]))
+
+    island_bounds, hole_bounds = (
+        [
+            {
+                "x_min": round(float(x_min), 2),
+                "x_max": round(float(x_max), 2),
+                "y_min": round(float(y_min), 2),
+                "y_max": round(float(y_max), 2),
+            }
+            for x_min, y_min, x_max, y_max in sorted(group)
+        ]
+        for group in bounds_by_kind
+    )
+    return island_bounds, hole_bounds
 
 
 def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: float = 2.0) -> dict:
@@ -252,14 +269,16 @@ def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: floa
         verts = sec.vertices
         smin = verts.min(axis=0)
         smax = verts.max(axis=0)
-        islands, holes = count_islands_and_holes(sec)
+        island_bounds, hole_bounds = section_feature_bounds(sec)
         entry = {
             "z_mm": z,
             "present": True,
             "entities": len(sec.entities),
             "closed_loops": len(sec.paths),
-            "islands": islands,
-            "holes": holes,
+            "islands": None if island_bounds is None else len(island_bounds),
+            "holes": None if hole_bounds is None else len(hole_bounds),
+            "island_bounds_mm": island_bounds,
+            "hole_bounds_mm": hole_bounds,
             "x_min": round(float(smin[0]), 2),
             "x_max": round(float(smax[0]), 2),
             "x_span": round(float(smax[0] - smin[0]), 2),
@@ -328,6 +347,33 @@ def describe_section(section: dict) -> str:
     )
 
 
+def describe_xy_bounds(bounds: dict[str, float]) -> str:
+    return f"X[{bounds['x_min']:.2f}, {bounds['x_max']:.2f}] Y[{bounds['y_min']:.2f}, {bounds['y_max']:.2f}]"
+
+
+def missing_feature_bounds(section: dict, field: str) -> str:
+    if not section["present"]:
+        return "no section"
+    return "unavailable" if section[field] is None else "none"
+
+
+def print_feature_comparison(before: dict, after: dict) -> None:
+    rows = [("XY bounds (mm)", "Baseline", "Compared")]
+    for name, field in SECTION_BOUND_FIELDS:
+        baseline_bounds = before.get(field) or []
+        compared_bounds = after.get(field) or []
+        for number, (first, second) in enumerate(zip_longest(baseline_bounds, compared_bounds), start=1):
+            rows.append((
+                f"{name} {number}",
+                describe_xy_bounds(first) if first is not None else missing_feature_bounds(before, field),
+                describe_xy_bounds(second) if second is not None else missing_feature_bounds(after, field),
+            ))
+    if len(rows) > 1:
+        baseline_width = max(len(row[1]) for row in rows)
+        for label, first, second in rows:
+            print(f"    {label:<14} | {first:<{baseline_width}} | {second}")
+
+
 def print_comparison(baseline: dict, compared: dict) -> None:
     print(f"Compared file: {Path(compared['source_file']).name} | watertight={compared['watertight']} | faces={compared['faces']}")
     print("Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]")
@@ -345,6 +391,7 @@ def print_comparison(baseline: dict, compared: dict) -> None:
                 topology = f"islands {delta['islands_delta']:+d} | holes {delta['holes_delta']:+d}"
             print(f"    Delta span: X {delta['x_span_delta_mm']:+g} mm, Y {delta['y_span_delta_mm']:+g} mm"
                   f" | closed loops {delta['closed_loops_delta']:+d} | {topology}")
+        print_feature_comparison(before, after)
 
 
 def write_report(path: Path, report: dict) -> None:
@@ -371,7 +418,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--compare", metavar="PATH",
-        help="Compare a second mesh's XYZ bounds, section spans, and contour counts at the same Z heights. "
+        help="Compare XYZ bounds, section spans, and island and hole counts and bounds at the same Z heights. "
              "Deltas are compared minus baseline. Wall and step probes use the baseline mesh.",
     )
     parser.add_argument("--z-list", help="Comma-separated finite Z heights in mm, e.g. '10,25,47.5,60'")
@@ -430,6 +477,9 @@ def main() -> None:
         print(f"Bounds XYZ: {bounds['extents_xyz']} mm | min={bounds['min']} | max={bounds['max']}")
         for section in report["z_slices"]:
             print(f"  Z={section['z_mm']:6.2f} mm: {describe_section(section)}")
+            for name, field in SECTION_BOUND_FIELDS:
+                for number, feature_bounds in enumerate(section.get(field) or [], start=1):
+                    print(f"    {name} {number}: {describe_xy_bounds(feature_bounds)} mm")
 
     for wall in report.get("wall_thickness", []):
         location = format_point(wall["at_mm"])

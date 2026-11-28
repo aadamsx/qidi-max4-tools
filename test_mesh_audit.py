@@ -58,7 +58,8 @@ class MeshAuditTests(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        header, bounds, *summaries, written = result.stdout.splitlines()
+        header, bounds, *details, written = result.stdout.splitlines()
+        summaries = [line for line in details if line.startswith("  Z=")]
         self.assertEqual(header, "File: demo block.stl | watertight=True | faces=12")
         self.assertEqual(
             bounds,
@@ -85,6 +86,11 @@ class MeshAuditTests(unittest.TestCase):
         self.assertTrue(interior["present"])
         self.assertEqual((interior["x_span"], interior["y_span"]), (20, 12))
         self.assertEqual(interior["closed_loops"], 1)
+        self.assertEqual(interior["island_bounds_mm"], [
+            {"x_min": 0, "x_max": 20, "y_min": 0, "y_max": 12},
+        ])
+        self.assertEqual(interior["hole_bounds_mm"], [])
+        self.assertTrue(any("Island 1" in line for line in details))
         self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
         self.assertEqual(self.source.read_bytes(), source_bytes)
 
@@ -94,7 +100,7 @@ class MeshAuditTests(unittest.TestCase):
         right = mesh_audit.trimesh.creation.box(extents=[8, 7, 70])
         right.apply_translation([22, 6.5, 45])
         comparison = self.root / "separate blocks.stl"
-        mesh_audit.trimesh.util.concatenate([left, right]).export(comparison)
+        mesh_audit.trimesh.util.concatenate([right, left]).export(comparison)
         report_path = self.root / "comparison.json"
 
         code, stdout, stderr = self.run_main(
@@ -107,6 +113,7 @@ class MeshAuditTests(unittest.TestCase):
         self.assertIn(comparison.name, stdout)
         self.assertIn("Delta [dx, dy, dz]", stdout)
         self.assertIn("no section", stdout)
+        self.assertRegex(stdout, r"(?m)^ +Island 1 +\| no section +\| X\[18\.00, 26\.00\]")
         report = json.loads(report_path.read_text(encoding="utf-8"))
         compared = report["compare"]
         self.assertEqual(report["source_file"], str(self.source))
@@ -123,8 +130,15 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual(
             (first["x_min"], first["x_max"], first["y_min"], first["y_max"]), (-2, 26, 1, 10),
         )
+        self.assertEqual(first["island_bounds_mm"], [
+            {"x_min": -2, "x_max": 4, "y_min": 1, "y_max": 6},
+            {"x_min": 18, "x_max": 26, "y_min": 3, "y_max": 10},
+        ])
+        self.assertEqual(first["hole_bounds_mm"], [])
         self.assertFalse(slices[1]["present"])
+        self.assertNotIn("island_bounds_mm", slices[1])
         self.assertTrue(slices[4]["present"])
+        self.assertEqual(slices[4]["island_bounds_mm"], first["island_bounds_mm"][1:])
         self.assertFalse(slices[5]["present"])
         self.assertFalse(report["z_slices"][4]["present"])
         fields = ("z_mm", "x_span_delta_mm", "y_span_delta_mm", "closed_loops_delta")
@@ -179,11 +193,28 @@ class MeshAuditTests(unittest.TestCase):
         self.assertIn("holes=1", stdout)
         self.assertIn("islands=2", stdout)
         self.assertIn("holes=0", stdout)
+        rows = [row.strip().split("|") for row in stdout.splitlines() if row.strip().startswith(
+            ("XY bounds (mm)", "Island ", "Hole "),
+        )]
+        self.assertEqual([tuple(cell.strip() for cell in row) for row in rows], [
+            ("XY bounds (mm)", "Baseline", "Compared"),
+            ("Island 1", "X[-4.00, 4.00] Y[-4.00, 4.00]", "X[-3.00, -1.00] Y[-1.00, 1.00]"),
+            ("Island 2", "none", "X[1.00, 3.00] Y[-1.00, 1.00]"),
+            ("Hole 1", "X[-2.00, 2.00] Y[-2.00, 2.00]", "none"),
+        ])
         report = json.loads(report_path.read_bytes())
         compared = report["compare"]
         fields = ("closed_loops", "islands", "holes")
-        self.assertEqual(tuple(report["z_slices"][0][key] for key in fields), (2, 1, 1))
-        self.assertEqual(tuple(compared["z_slices"][0][key] for key in fields), (2, 2, 0))
+        before, after = report["z_slices"][0], compared["z_slices"][0]
+        self.assertEqual(tuple(before[key] for key in fields), (2, 1, 1))
+        self.assertEqual(tuple(after[key] for key in fields), (2, 2, 0))
+        self.assertEqual(before["island_bounds_mm"], [{"x_min": -4, "x_max": 4, "y_min": -4, "y_max": 4}])
+        self.assertEqual(before["hole_bounds_mm"], [{"x_min": -2, "x_max": 2, "y_min": -2, "y_max": 2}])
+        self.assertEqual(after["island_bounds_mm"], [
+            {"x_min": -3, "x_max": -1, "y_min": -1, "y_max": 1},
+            {"x_min": 1, "x_max": 3, "y_min": -1, "y_max": 1},
+        ])
+        self.assertEqual(after["hole_bounds_mm"], [])
         self.assertEqual(report["z_slices"][1], {"z_mm": 4, "present": False})
         self.assertEqual(compared["z_slices"][1], {"z_mm": 4, "present": False})
         self.assertEqual(
@@ -207,6 +238,33 @@ class MeshAuditTests(unittest.TestCase):
             [(row["closed_loops"], row["islands"], row["holes"]) for row in slices],
             [(3, 2, 1), (2, 1, 1)],
         )
+        self.assertEqual(slices[0]["island_bounds_mm"], [
+            {"x_min": -4, "x_max": 4, "y_min": -4, "y_max": 4},
+            {"x_min": -0.5, "x_max": 0.5, "y_min": -0.5, "y_max": 0.5},
+        ])
+        self.assertEqual(slices[1]["island_bounds_mm"], slices[0]["island_bounds_mm"][:1])
+        self.assertEqual(slices[0]["hole_bounds_mm"], [{"x_min": -2, "x_max": 2, "y_min": -2, "y_max": 2}])
+        self.assertEqual(slices[1]["hole_bounds_mm"], slices[0]["hole_bounds_mm"])
+
+    def test_multiple_hole_bounds_sort_by_y_when_x_matches(self):
+        trimesh = mesh_audit.trimesh
+        low = trimesh.creation.annulus(r_min=1, r_max=2, height=4)
+        high = low.copy()
+        low.apply_translation([0.127, 0, 0])
+        high.apply_translation([0.127, 8, 0])
+        rings = self.root / "rings.stl"
+        trimesh.util.concatenate([high, low]).export(rings)
+        report_path = self.root / "rings.json"
+
+        code, stdout, stderr = self.run_main(rings, "--z-list", "0", "--json-out", report_path)
+
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("Hole 2", stdout)
+        (section,) = json.loads(report_path.read_bytes())["z_slices"]
+        self.assertEqual(section["hole_bounds_mm"], [
+            {"x_min": -0.87, "x_max": 1.13, "y_min": -1, "y_max": 1},
+            {"x_min": -0.87, "x_max": 1.13, "y_min": 7, "y_max": 9},
+        ])
 
     def test_crossing_closed_contours_leave_topology_unavailable(self):
         trimesh = mesh_audit.trimesh
@@ -222,6 +280,8 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual((code, stderr), (0, ""))
         (section,) = json.loads(report_path.read_bytes())["z_slices"]
         self.assertEqual((section["closed_loops"], section["islands"], section["holes"]), (2, None, None))
+        self.assertIsNone(section["island_bounds_mm"])
+        self.assertIsNone(section["hole_bounds_mm"])
 
     def test_unloadable_input_paths_are_usage_errors(self):
         missing = self.root / "missing.stl"
@@ -350,11 +410,17 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual((section["closed_loops"], section["islands"], section["holes"]), (0, None, None))
 
         comparison_path = self.root / "open-comparison.json"
-        code, _, stderr = self.run_main(
+        code, stdout, stderr = self.run_main(
             self.source, "--compare", open_path, "--z-list", "2", "--json-out", comparison_path,
         )
         self.assertEqual((code, stderr), (0, ""))
-        (delta,) = json.loads(comparison_path.read_bytes())["compare"]["z_slice_deltas"]
+        self.assertIn("XY bounds (mm)", stdout)
+        self.assertTrue(any("Island 1" in line and "unavailable" in line for line in stdout.splitlines()))
+        comparison = json.loads(comparison_path.read_bytes())["compare"]
+        (compared_section,) = comparison["z_slices"]
+        self.assertIsNone(compared_section["island_bounds_mm"])
+        self.assertIsNone(compared_section["hole_bounds_mm"])
+        (delta,) = comparison["z_slice_deltas"]
         self.assertEqual(delta["closed_loops_delta"], -1)
         self.assertIsNotNone(delta["x_span_delta_mm"])
         self.assertEqual((delta["islands_delta"], delta["holes_delta"]), (None, None))
@@ -367,7 +433,7 @@ class MeshAuditTests(unittest.TestCase):
         code, stdout, stderr = self.run_main(self.source)
 
         self.assertEqual((code, stderr), (0, ""))
-        summaries = stdout.splitlines()[2:]
+        summaries = [line for line in stdout.splitlines() if line.startswith("  Z=")]
         self.assertEqual(len(summaries), 8)
         self.assertEqual(summaries[-1], "  Z= 75.00 mm: no section")
         self.assertEqual(set(self.root.iterdir()), {self.source})
