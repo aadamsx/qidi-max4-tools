@@ -98,6 +98,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
 <li><a href="#tier-2-preview">Check tier 2 in Orca</a></li>
+<li><a href="#support-rerun-compare">Fix and compare supports</a></li>
 <li><a href="#files-from-a-run">Files from a run</a></li>
 <li><a href="#troubleshooting">Troubleshooting</a></li>
 <li><a href="#more-local-documentation">More local documentation</a></li></ul></nav>
@@ -828,9 +829,52 @@ fi</code></pre></div>
 <li><strong>Find an exit with the final walls visible.</strong> Rotate toward each opening. Check that a tool can reach the branch and that the whole branch or the pieces you can separate can fit through the narrowest point. Watch for sealed pockets, branches caught behind lips, and interface patches wider than their opening.</li>
 </ol>
 <p>The audit measures overhang backing and lost-branch warnings. Preview exposes likely traps and tight clearances. A representative print with the same material and settings confirms actual release.</p>
+<p>For a rejected attempt or a blocked removal path, see <a href="#support-rerun-compare">how to revise the slice and compare the saved previews</a>.</p>
 <h3 id="structural-process-support">Automatic support tiers with process-structural.json</h3>
 <p>If the job TOML’s <code>process_preset</code> selects <code>process-structural.json</code> and tiers 0 and 1 fail to pass, <code>auto_slice.py</code> overlays <code>tier-2-organic_on_model</code> on that flattened preset. The runner keeps the first passing tier. The <a href="#orca-alpha-to-print">direct Orca Alpha walkthrough</a> uses the settings saved in the 3MF.</p>
 <p>Each attempt writes the merged settings to <code>candidate-process.json</code>. Tier 2 enables automatic organic trees that may start on the model. It sets two tree-support walls, 4 mm branch diameter, a 60° branch angle, and 0.2 mm bottom Z clearance. In the merged preset, top Z clearance and support-interface settings come from the base process.</p>
+</section>
+<section aria-labelledby="support-rerun-compare"><h2 id="support-rerun-compare">Troubleshoot failed tiers and trapped supports</h2>
+<p>Keep the original run for comparison. Use the copy blocks in the same iTerm session and replace the example paths with your saved run and recipe paths.</p>
+<h3 id="support-failure-diagnosis">1. Read the original audit</h3>
+<p>Use the tier directory inside the original <strong>Run folder</strong>. The <a href="#tier-2-check">tier 2 check</a> explains how to find that run and see which attempt passed.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the tier 2 audit</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>before_tier='/path/to/auto-BEFORE/tier-2-organic_on_model'
+/bin/cat "$before_tier/audit.json"</code></pre></div>
+<ul>
+<li><strong>Rejected.</strong> Check <code>max_unsupported_gap_mm</code> and <code>lost_branch_warnings</code>. A passing audit allows at most 15 mm and three warnings. Use <code>worst_gap.z_mm</code> and <code>worst_gap.start_sample_xy_mm</code> to find the unsupported span when <code>worst_gap</code> is present. Reorient the part or add a reachable support at that span. For lost branches, look for <code>Potentially lost branch!</code> in the Orca logs and check whether reorienting gives the trees a shorter route to the overhang.</li>
+<li><strong>Failed.</strong> Read <code>error</code> in the audit, then look at the Orca logs. Fix the underlying model, preset, or slicer error before rerunning. For a settings mismatch, compare the tier’s <code>candidate-process.json</code> and <code>effective-settings.json</code> if Orca wrote the latter. For exit status <code>206</code>, check the <a href="#troubleshooting">plate position troubleshooting</a>.</li>
+<li><strong>Accepted with trapped support.</strong> Use the <a href="#internal-support-review">removal path checklist</a> to identify the opening, branch, or interface that would trap material. Revise the plate or preset before using the slice.</li>
+</ul>
+<div class="snippet"><div class="snippet-bar"><span>Read log tails and find lost-branch warnings</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/usr/bin/tail -n 40 "$before_tier/orca.stderr.log" "$before_tier/orca.stdout.log"
+/usr/bin/grep -nF 'Potentially lost branch!' \
+  "$before_tier/orca.stderr.log" "$before_tier/orca.stdout.log"</code></pre></div>
+<p>If <code>result.json</code> records <code>tier-3-normal_snug</code>, review that saved fallback with the same removal path checklist. Its support layout may already solve the problem.</p>
+<h3 id="support-settings-to-check">2. Choose what to change</h3>
+<p>For a sealed pocket or a branch caught behind a lip, start with orientation and support placement. In a copy of the plate, use Orca’s <strong>Support Painting</strong> to block support in inaccessible areas and enforce it where you can reach it. Check that any newly unsupported span has backing or can bridge. If the pocket needs support and closes around it, try an orientation that reduces the overhang or a split the design allows. Save the revised arrangement and painting as an Orca project 3MF. <a href="https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.2/src/slic3r/GUI/Gizmos/GLGizmoFdmSupports.cpp#L122-L127">OrcaSlicer support painting controls</a>.</p>
+<p>Use the tier’s <code>effective-settings.json</code> to check the settings Orca actually applied. Change one group at a time so you can see what affected the result.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Check</th><th scope="col">Preset keys</th><th scope="col">What to try</th></tr></thead><tbody>
+<tr><td>Release gaps</td><td><code>support_top_z_distance</code>, <code>support_bottom_z_distance</code>, <code>support_object_xy_distance</code></td><td>Check the gaps under overhangs, where supports land on the part, and along nearby walls. For tight contact, try a larger top or side gap and review the backing again. Tiers 2 and 3 set the bottom Z distance to 0.2 mm.</td></tr>
+<tr><td>Interface layers and spacing</td><td><code>support_interface_top_layers</code>, <code>support_interface_bottom_layers</code>, <code>support_interface_spacing</code>, <code>support_bottom_interface_spacing</code></td><td>For a broad patch that is hard to grip or pull through an opening, try fewer interface layers or more spacing. Recheck the surface the interface supports.</td></tr>
+<tr><td>Branch placement and size</td><td><code>support_type</code>, <code>support_style</code>, <code>support_on_build_plate_only</code>, <code>tree_support_branch_diameter_organic</code>, <code>tree_support_branch_angle_organic</code>, <code>tree_support_wall_count</code></td><td>Check where branches start and whether their shape fits the exit. For a test with a different support type, build-plate restriction, or branch size, slice a saved variant directly in Orca or use the <a href="#example-orca-slice">local Alpha slice command</a>. The <a href="#structural-process-support">automatic tier settings</a> explain which keys take precedence when you rerun through <code>qidi slice</code>.</td></tr>
+</tbody></table></div>
+<p>See <a href="https://www.orcaslicer.com/wiki/print_settings/support/support_settings_advanced">OrcaSlicer’s clearance and interface settings</a> and <a href="https://www.orcaslicer.com/wiki/print_settings/support/support_settings_tree">tree support settings</a>.</p>
+<h3 id="support-rerun-local">3. Rerun a local variant</h3>
+<p>The original run’s <code>job.json</code> gives the recipe path in <code>config</code>. Save a new TOML beside that recipe. If you change the process, save a separate flattened JSON preset. If you change the arrangement or painting, use the new 3MF in <code>source_files</code>. Use the original machine and filament presets and bed type to isolate the support change. These are example lines to update in the copied TOML.</p>
+<div class="snippet"><div class="snippet-bar"><span>Example changes to the copied recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>source_files = ["review-plate.3mf"]
+process_preset = "sliced/profiles/process-review.json"</code></pre></div>
+<p>Point the command to the copied recipe. The slice and audit stay local. Save the new <strong>Run folder</strong> path from the output.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice and audit the revised recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>variant_recipe='/path/to/your/project/max4-auto-slice-review.toml'
+/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" \
+  slice --config "$variant_recipe"</code></pre></div>
+<h3 id="support-compare-previews">4. Compare the saved previews in Orca</h3>
+<p>Open the original attempt first and note the contact layer and the narrowest point along the removal path. If tier 2 stopped before writing <code>sliced/preview.3mf</code>, use an earlier saved attempt that has a preview or begin the visual review with the rerun.</p>
+<div class="snippet"><div class="snippet-bar"><span>Open the original attempt</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" \
+  preview "$before_tier" --orca</code></pre></div>
+<p>Set <code>after_target</code> to the new <code>auto-*</code> folder to open its recorded passing tier. To review a specific attempt, use its full <code>tier-*</code> directory instead when it has a saved preview.</p>
+<div class="snippet"><div class="snippet-bar"><span>Open the rerun’s preview</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>after_target='/path/from/new-Run-folder/auto-AFTER'
+/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" \
+  preview "$after_target" --orca</code></pre></div>
+<p>Use <strong>Preview → Line Type</strong> with <strong>Support</strong> and <strong>Support interface</strong> visible in both views. Compare the same feature from the same viewing angle. Use the same layer height when the orientation matches. Check whether the revised branches can be reached and removed and whether the affected overhang still has enough backing. Compare the two <code>audit.json</code> reports and the effective support settings before choosing the slice.</p>
 </section>
 <section aria-labelledby="files-from-a-run"><h2 id="files-from-a-run">Files from a run</h2>
 <p>Look in <code>print-runs/auto-*/</code> beside the job TOML. Each attempted tier has its own subdirectory. Completed runs record the result at the top level.</p>
@@ -844,7 +888,7 @@ fi</code></pre></div>
 </section>
 <section aria-labelledby="troubleshooting"><h2 id="troubleshooting">Troubleshooting</h2>
 <ul><li><strong>Orca appears quiet.</strong> The runner reports elapsed slicing time. Orca’s detailed output goes into the tier’s two log files. Wait for the audit report after the <code>Auditing overhang paths and Orca logs</code> message.</li>
-<li><strong>The runner rejects a tier.</strong> Read <code>audit.json</code>. A measured gap or a warning count can fail the gate, and missing or unsupported G-code can prevent a measurement. The next tier gets a fresh folder.</li>
+<li><strong>The runner rejects a tier.</strong> Read <code>audit.json</code>. A measured gap or a warning count can fail the gate, and missing or unsupported G-code can prevent a measurement. The next tier gets a fresh folder. See <a href="#support-rerun-compare">support troubleshooting and reruns</a>.</li>
 <li><strong>The plate layout is rejected.</strong> Check that the job points to one STL or one native Orca 3MF with one populated plate. Auto-arrange is off.</li>
 <li><strong>OrcaSlicer exits with status <code>206</code>.</strong> In a single-STL job with <code>--arrange 0</code>, this usually points to raw STL coordinates outside the Max4’s <code>0..390 × 0..390 mm</code> printable bed. Center the mesh on the plate with <code>Z_min = 0</code>, then save the positioned model and slice again. <a href="https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.2/src/OrcaSlicer.cpp#L6099-L6113">OrcaSlicer print-volume check</a>.</li>
 <li><strong>An accepted run was edited afterward.</strong> The runner checks that the G-code, logs, and settings still match the recorded hashes when it reopens an accepted attempt for upload.</li>
