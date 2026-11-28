@@ -97,6 +97,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#orca-alpha-to-print">Orca Alpha to print</a></li>
 <li><a href="#mesh-audit">Inspect an STL mesh</a></li>
 <li><a href="#mesh-audit-compare">Compare two STLs</a></li>
+<li><a href="#mesh-audit-islands-and-holes">Compare islands and holes</a></li>
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
@@ -784,12 +785,12 @@ done</code></pre></div>
 <p>Check the <code>File:</code> header, the <code>Bounds XYZ:</code> line, and one summary line per requested Z, including <code>no section</code> when the cut is empty. The following excerpt comes from a synthetic 20 × 12 × 70 mm block.</p>
 <div class="snippet"><div class="snippet-bar"><span>Example output excerpt</span></div><pre tabindex="0"><code>File: demo block.stl | watertight=True | faces=12
 Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
-  Z= 35.00 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1 | midY(6.0) Xspan=20.0mm
-  Z= 47.50 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1
+  Z= 35.00 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(6.0) Xspan=20.0mm
+  Z= 47.50 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1 | islands=1 | holes=0
   Z= 75.00 mm: no section</code></pre></div>
 <ul>
 <li><strong>Mesh.</strong> <code>File:</code> shows the basename, watertightness, and loaded triangle count. <code>Bounds XYZ:</code> shows size as max minus min on each axis, followed by both absolute XYZ corners.</li>
-<li><strong>Cross-section.</strong> <code>X</code> and <code>Y</code> report each cut’s minimum, maximum, and span. <code>ent</code> counts Trimesh path entities, which can include open paths. <code>closed_loops</code> counts closed contours, including hole boundaries. One span can cover several separate outlines or holes.</li>
+<li><strong>Cross-section.</strong> <code>X</code> and <code>Y</code> report each cut’s minimum, maximum, and span. <code>ent</code> counts Trimesh path entities, which can include open paths. <code>closed_loops</code> counts closed contours. <code>islands</code> counts separate solid areas and <code>holes</code> counts enclosed voids. One span can cover several separate outlines or holes.</li>
 <li><strong>Mid-Y sample.</strong> <code>midY</code> is halfway between the cut’s Y limits. <code>Xspan</code> here spans only the section vertices within the selected Y band. If no vertices land in the band, the field is omitted, even when a segment crosses it. Use a <a href="#mesh-audit-measurements">wall thickness probe</a> to measure contiguous material at a specific point.</li>
 <li><strong>Missing cut.</strong> Check Z against the reported min and max. A plane outside the mesh gives <code>no section</code>. At an exact end face, try a nearby interior Z to distinguish a boundary case from an empty cut.</li>
 </ul>
@@ -833,13 +834,50 @@ PYTHON</code></pre></div>
   Min: [0.0, 0.0, 0.0] | [0.0, 1.0, 0.0] | [0.0, 1.0, 0.0]
   Max: [20.0, 12.0, 4.0] | [24.0, 12.0, 6.0] | [4.0, 0.0, 2.0]
   Z=  2.00 mm
-    Delta span: X +4 mm, Y -1 mm | closed loops +1</code></pre></div>
+    Delta span: X +4 mm, Y -1 mm | closed loops +1 | islands +1 | holes +0</code></pre></div>
 <ul>
 <li><strong>Bounding box.</strong> Each delta is the compared value minus the baseline. The revised STL is 4 mm wider in X, 1 mm narrower in Y, and 2 mm taller. The minimum Y moved from 0 to 1 mm while the maximum stayed at 12 mm. A translation shows up in both corners with zero change in size.</li>
-<li><strong>At Z = 2 mm.</strong> The X span grows from 20 to 24 mm and the Y span shrinks from 12 to 11 mm. There are two closed loops in the revised cut and one in the baseline. Here the extra loop comes from the second block. A hole can also add a closed loop, so the count alone cannot tell you how many separate solids the cut crosses. The X span includes the gap between the blocks.</li>
+<li><strong>At Z = 2 mm.</strong> The X span grows from 20 to 24 mm and the Y span shrinks from 12 to 11 mm. The revised cut has one extra loop and one extra island because it crosses two separate blocks. The X span includes the gap between them. See the <a href="#mesh-audit-islands-and-holes">island and hole demo</a> for a change that leaves the loop count unchanged.</li>
 <li><strong>At Z = 5 or 7 mm.</strong> At 5 mm, only the revised STL has a section. At 7 mm, both say <code>no section</code>. A missing cut leaves its deltas unavailable in the terminal and <code>null</code> in JSON.</li>
 </ul>
-<p>The JSON keeps the baseline at the top level. Look under <code>compare</code> for the revised mesh, <code>bounds_delta_mm</code> for XYZ changes, and <code>z_slice_deltas</code> for the X/Y span and loop-count changes at each height. When comparing your own STLs, export both in the same units and coordinate frame so the cuts sample the same part locations.</p>
+<p>The JSON keeps the baseline at the top level. Look under <code>compare</code> for the revised mesh, <code>bounds_delta_mm</code> for XYZ changes, and <code>z_slice_deltas</code> for changes to the X/Y spans and the loop, island, and hole counts at each height. When comparing your own STLs, export both in the same units and coordinate frame so the cuts sample the same part locations.</p>
+<h3 id="mesh-audit-islands-and-holes">Compare islands and holes</h3>
+<p>Paste the whole block into iTerm. It makes a rectangular frame with a through-hole and a second STL with two separate blocks. The example compares both at Z = 2 mm and writes the STLs and <code>comparison.json</code> to a temporary folder.</p>
+<div class="snippet"><div class="snippet-bar"><span>Compare a frame with two separate blocks</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B - &lt;&lt;'PYTHON'
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import mkdtemp
+
+from manifold3d import Manifold
+import trimesh
+
+tools = Path.home() / "Documents" / "QIDI Max4" / "tools"
+demo = Path(mkdtemp(prefix="qidi-island-demo-", dir="/tmp")).resolve()
+print(f"Demo files: {demo}", flush=True)
+
+frame = Manifold.cube((20, 12, 4)) - Manifold.cube((8, 6, 6)).translate((6, 3, -1))
+blocks = Manifold.cube((8, 12, 4)) + Manifold.cube((8, 12, 4)).translate((12, 0, 0))
+
+baseline = demo / "frame.stl"
+revised = demo / "two-blocks.stl"
+for shape, path in ((frame, baseline), (blocks, revised)):
+    mesh = shape.to_mesh()
+    trimesh.Trimesh(vertices=mesh.vert_properties[:, :3], faces=mesh.tri_verts).export(path)
+
+subprocess.run([
+    sys.executable, "-B", tools / "mesh_audit.py", baseline,
+    "--compare", revised, "--z-list", "2",
+    "--json-out", demo / "comparison.json",
+], check=True)
+PYTHON</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">At Z = 2 mm</th><th scope="col">Closed loops</th><th scope="col">Islands</th><th scope="col">Holes</th></tr></thead><tbody>
+<tr><th scope="row">Frame</th><td>2</td><td>1</td><td>1</td></tr>
+<tr><th scope="row">Two blocks</th><td>2</td><td>2</td><td>0</td></tr>
+<tr><th scope="row">Delta</th><td>0</td><td>+1</td><td>−1</td></tr>
+</tbody></table></div>
+<p>Both cuts span 20 mm in X and 12 mm in Y. The frame has one solid area around an enclosed void. The revised cut has two solid areas with an open gap between them. The comparison prints <code>closed loops +0 | islands +1 | holes -1</code>. Look for <code>islands_delta</code> and <code>holes_delta</code> in <code>compare.z_slice_deltas</code> in the JSON report.</p>
+<p>A solid area inside a hole counts as another island. These counts describe each XY cut at its requested Z. If the cut has open, touching, or crossing boundaries, look for <code>islands and holes unavailable</code>. The report still gives the closed-loop count and X/Y spans. The JSON uses <code>null</code> for unavailable counts and their deltas.</p>
 <h3 id="mesh-audit-measurements">Measure wall thickness and steps</h3>
 <p>Use <code>--wall-thickness</code> to measure each uninterrupted span of solid material along a line through a mesh. Both measurements require a watertight mesh with consistent outward winding. Use <code>--step</code> to compare the outer surface on the same side of the mesh at two locations. Choose <code>min</code> for the lower coordinate or <code>max</code> for the higher coordinate. The step is signed and equals the second surface coordinate minus the first.</p>
 <p>The axis is the measurement direction. Enter the other two coordinates in XYZ order, in millimeters. For <code>x</code>, enter Y and Z. For <code>y</code>, enter X and Z. For <code>z</code>, enter X and Y. Repeat either flag to sample more locations.</p>
@@ -883,7 +921,7 @@ PYTHON</code></pre></div>
 <h3 id="mesh-audit-reference">Command and JSON reference</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Argument</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>mesh_path</code></td><td>Primary input file. Use STL, or STEP/STP with a compatible Trimesh loader. The script expands <code>~</code> and resolves the input path.</td></tr>
-<tr><td><code>--compare PATH</code></td><td>Report XYZ bounds, X/Y spans, and closed-loop changes at the same Z heights. The positional input is the baseline. Wall thickness and step probes use that baseline.</td></tr>
+<tr><td><code>--compare PATH</code></td><td>Report XYZ bounds, X/Y spans, and changes to closed-loop, island, and hole counts at the same Z heights. The positional input is the baseline. Wall thickness and step probes use that baseline.</td></tr>
 <tr><td><code>--z-list Z1,Z2,…</code></td><td>Use explicit model-space heights in the supplied order. A supplied list takes priority over the range options. Empty comma-separated entries are skipped, and the list must contain at least one height. Every supplied height must be a finite number.</td></tr>
 <tr><td><code>--z-min MM</code>, <code>--z-max MM</code>, <code>--z-step MM</code></td><td>All three values must be finite, with a positive step and a minimum at or below the maximum. Sampling starts at the minimum and stops at the last step at or below the maximum. The defaults of 5, 80, and 10 mm produce 5, 15, …, 75 mm. Include an exact off-step height with <code>--z-list</code>.</td></tr>
 <tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
@@ -899,14 +937,15 @@ PYTHON</code></pre></div>
 <tr><td><code>bounds_mm.min</code>, <code>bounds_mm.max</code>, <code>bounds_mm.extents_xyz</code></td><td>Three XYZ arrays recording lower corner, upper corner, and size.</td></tr>
 <tr><td><code>z_slices[].z_mm</code>, <code>z_slices[].present</code></td><td>Requested coordinate and whether the cut returned vertices. These two fields are always present for each requested height.</td></tr>
 <tr><td><code>entities</code>, <code>closed_loops</code>, <code>x_min</code>, <code>x_max</code>, <code>x_span</code>, <code>y_min</code>, <code>y_max</code>, <code>y_span</code></td><td>Fields added for a cut with vertices. Bounds and spans describe the full cut. Closed loops include both outer contours and hole boundaries.</td></tr>
+<tr><td><code>islands</code>, <code>holes</code></td><td>Counts of solid areas and enclosed voids in a cut with vertices. The fields are <code>null</code> when the cut’s contours cannot be classified.</td></tr>
 <tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
-<tr><td><code>compare</code></td><td>Second mesh summary, XYZ <code>bounds_delta_mm</code> arrays, and <code>z_slice_deltas</code> with <code>x_span_delta_mm</code>, <code>y_span_delta_mm</code>, and <code>closed_loops_delta</code>. Present only with <code>--compare</code>.</td></tr>
+<tr><td><code>compare</code></td><td>Second mesh summary, XYZ <code>bounds_delta_mm</code> arrays, and <code>z_slice_deltas</code> with <code>x_span_delta_mm</code>, <code>y_span_delta_mm</code>, <code>closed_loops_delta</code>, <code>islands_delta</code>, and <code>holes_delta</code>. Present only with <code>--compare</code>.</td></tr>
 <tr><td><code>wall_thickness</code></td><td>Optional list of wall probes with the axis, sample coordinates, status (<code>measured</code>, <code>empty</code>, or <code>ambiguous</code>), and solid spans. Each span gives <code>min_mm</code>, <code>max_mm</code>, and <code>thickness_mm</code>.</td></tr>
 <tr><td><code>steps</code></td><td>Optional list of step measurements with the axis, side, both surface probes, and the signed difference <code>delta_mm</code>. A missing or ambiguous surface gives a null difference.</td></tr>
 </tbody></table></div>
 <p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
 <h3 id="mesh-audit-tests">Run the mesh audit tests</h3>
-<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, section spans, comparison deltas, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for the stepped-block fixture. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
+<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, islands, holes, section spans, comparison deltas, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for synthetic fixtures. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline mesh audit suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_audit)</code></pre></div>
 </section>
