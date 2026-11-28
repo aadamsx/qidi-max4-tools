@@ -1,10 +1,11 @@
-# Track shared scripts at the top level.
+# Track shared scripts and the automation guide at the top level.
 /*
 !/.gitignore
 !/*.py
 !/*.sh
 !/*.zsh
 !/*.command
+!/qidi-max4-automation.html
 
 # Mesh preparation tied to a specific local model.
 /extract_scar_lower.py
