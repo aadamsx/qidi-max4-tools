@@ -327,6 +327,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>solidcraft_mcp.py</code></td><td>Launches or connects to the desktop SolidCraft MCP bridge.</td></tr>
 <tr><td><code>test_qidi.py</code></td><td>Offline tests for CLI parsing, job selection, history, previews, and mocked printer controls.</td></tr>
 <tr><td><code>test_auto_slice.py</code></td><td>Offline tests with synthetic G-code and mocked slicing and printer calls.</td></tr>
+<tr><td><a href="#mesh-audit-tests"><code>test_mesh_audit.py</code></a></td><td>Offline mesh audit tests with a synthetic STL and temporary reports.</td></tr>
 <tr><td><code>test_init_grip_project.py</code></td><td>Offline tests for input discovery, overrides, recipe creation, and project isolation.</td></tr></tbody></table></div>
 <p>The active bridge registrations are read from <code>/Users/aaron/.codex/config.toml</code>. The reference copies are <code>/Users/aaron/Documents/QIDI Max4/config/codex-mcp.toml</code>, <code>orca-alpha-mcp.toml</code>, and <code>grok-qidi-mcp.toml</code> in that same config directory.</p>
 <p>The older project wrappers are under <code>/Users/aaron/Documents/QIDI Max4/projects/021-ergonomic-cheek-rest-assembly/</code>. <code>cheek_rest_pla_plus.zsh</code> is the renamed legacy slice-and-upload wrapper. <code>check_cheek_rest_run.zsh</code> checks a saved run’s files and checksums and probes Moonraker. Both belong to the older <code>test-pla-plus/run.*</code> workflow.</p>
@@ -448,6 +449,7 @@ qidi tune --help</code></pre></div>
 <p>Use when the <code>qidi</code> alias is unavailable, such as in a shell script. Pass the same subcommand and arguments to Python.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read printer status without a shell alias</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" status</code></pre></div>
 <h3 id="offline-test-examples">Offline tests</h3>
+<p>For STL audit regressions, use the <a href="#mesh-audit-tests">mesh audit test command</a> with the modeling environment.</p>
 <h4 id="example-test-init-grip-project"><code>test_init_grip_project.py</code></h4>
 <p>Use after changing input discovery, flattened preset validation, or TOML generation. The suite creates temporary project folders.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run this test suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
@@ -490,6 +492,7 @@ qidi tune --help</code></pre></div>
 <li><code>test_qidi.py</code> exercises command parsing, run selection, history, previews, and printer controls with mocked printer and macOS calls.</li></ul>
 <div class="snippet"><div class="snippet-bar"><span>Run the three test suites</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>cd '/Users/aaron/Documents/QIDI Max4/tools'
 /opt/homebrew/bin/python3 -B -m unittest -v test_auto_slice test_init_grip_project test_qidi</code></pre></div>
+<p>Run the <a href="#mesh-audit-tests">mesh audit test suite</a> separately with the modeling environment.</p>
 </section>
 <section aria-labelledby="bridge-tool-examples"><h2 id="bridge-tool-examples">Moonraker and Orca Alpha tool examples</h2>
 <p>Copy one block at a time into iTerm. The helpers use the <a href="#bridge-utilities">configured MCP bridges</a>. Replace uppercase placeholders with your own filenames, paths, or camera name. See <a href="#orca-alpha-to-print">the full Alpha-to-print walkthrough</a> for the complete sequence.</p>
@@ -801,6 +804,10 @@ Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
 <tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
 </tbody></table></div>
 <p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
+<h3 id="mesh-audit-tests">Run the mesh audit tests</h3>
+<p>The suite builds a synthetic STL in a temporary folder. It checks the file header, XYZ bounds, section summaries, and JSON report. It also tests output collisions, symlink protection, Z validation, and the STEP help and fallback message. Run it with the modeling Python environment, which supplies NumPy and Trimesh. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run the offline mesh audit suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python -B -m unittest -v test_mesh_audit)</code></pre></div>
 </section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>

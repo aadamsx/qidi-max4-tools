@@ -1,0 +1,241 @@
+"""Offline mesh audit checks using a disposable STL with known geometry."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+try:
+    import mesh_audit
+except ModuleNotFoundError as error:
+    if error.name not in {"numpy", "trimesh"}:
+        raise
+    mesh_audit = None
+
+
+def setUpModule():
+    if mesh_audit is None:
+        raise unittest.SkipTest("Run mesh audit tests with the modeling virtual environment.")
+
+
+class MeshAuditTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory(prefix="qidi-mesh-audit-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.source = self.root / "demo block.stl"
+        mesh = mesh_audit.trimesh.creation.box(extents=[20, 12, 70])
+        mesh.apply_translation([10, 6, 35])
+        mesh.export(self.source)
+
+    def run_main(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        argv = ["mesh_audit.py", *map(str, args)]
+        with patch.object(sys, "argv", argv), redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                mesh_audit.main()
+            except SystemExit as error:
+                return error.code, stdout.getvalue(), stderr.getvalue()
+        return 0, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_reports_synthetic_stl_and_writes_json(self):
+        heights = [5, 15, 25, 35, 45, 47.5, 55, 65, 75]
+        source_bytes = self.source.read_bytes()
+        report_path = self.root / "reports" / "audit.json"
+        result = subprocess.run(
+            [
+                sys.executable, "-B", str(Path(mesh_audit.__file__).resolve()),
+                str(self.source), "--z-list", ",".join(map(str, heights)),
+                "--json-out", str(report_path),
+            ],
+            cwd=self.root, capture_output=True, text=True, timeout=30,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        header, bounds, *summaries, written = result.stdout.splitlines()
+        self.assertEqual(header, "File: demo block.stl | watertight=True | faces=12")
+        self.assertEqual(
+            bounds,
+            "Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]",
+        )
+        self.assertEqual(len(summaries), len(heights))
+        for summary, height in zip(summaries, heights):
+            self.assertTrue(summary.startswith(f"  Z={height:6.2f} mm:"), summary)
+        self.assertEqual(summaries[-1], "  Z= 75.00 mm: no section")
+        self.assertEqual(written, f"Wrote JSON report: {report_path}")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["source_file"], str(self.source))
+        self.assertEqual(
+            report["bounds_mm"],
+            {"min": [0, 0, 0], "max": [20, 12, 70], "extents_xyz": [20, 12, 70]},
+        )
+        self.assertTrue(report["watertight"])
+        self.assertTrue(report["winding_consistent"])
+        self.assertEqual([row["z_mm"] for row in report["z_slices"]], heights)
+        interior = report["z_slices"][3]
+        self.assertTrue(interior["present"])
+        self.assertEqual((interior["x_span"], interior["y_span"]), (20, 12))
+        self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
+        self.assertEqual(self.source.read_bytes(), source_bytes)
+
+    def test_default_range_stops_at_75_and_writes_nothing(self):
+        code, stdout, stderr = self.run_main(self.source)
+
+        self.assertEqual((code, stderr), (0, ""))
+        summaries = stdout.splitlines()[2:]
+        self.assertEqual(len(summaries), 8)
+        self.assertEqual(summaries[-1], "  Z= 75.00 mm: no section")
+        self.assertEqual(set(self.root.iterdir()), {self.source})
+
+    def test_invalid_range_is_a_usage_error_before_writing(self):
+        report_path = self.root / "unused" / "audit.json"
+        code, stdout, stderr = self.run_main(
+            self.source, "--z-step", "0", "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("--z-step must be greater than zero", stderr)
+        self.assertFalse(report_path.parent.exists())
+
+    def test_json_output_preserves_existing_files_and_links(self):
+        existing = self.root / "existing.json"
+        existing.write_bytes(b'{"keep": true}\n')
+        source_link = self.root / "source-link.json"
+        source_link.symlink_to(self.source)
+        hard_link = self.root / "hard-link.json"
+        hard_link.hardlink_to(self.source)
+        missing = self.root / "missing.json"
+        dangling_link = self.root / "dangling.json"
+        dangling_link.symlink_to(missing)
+        original = self.source.read_bytes()
+
+        for destination in (existing, self.source, source_link, hard_link, dangling_link):
+            with self.subTest(destination=destination.name):
+                code, _, stderr = self.run_main(
+                    self.source, "--z-list", "5", "--json-out", destination,
+                )
+                self.assertEqual(code, 2)
+                self.assertIn("Destination already exists", stderr)
+
+        self.assertEqual(existing.read_bytes(), b'{"keep": true}\n')
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertTrue(source_link.is_symlink())
+        self.assertTrue(hard_link.samefile(self.source))
+        self.assertTrue(dangling_link.is_symlink())
+        self.assertFalse(missing.exists())
+
+    def test_json_output_allows_one_writer_to_a_new_path(self):
+        path = self.root / "same-report.json"
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [
+                executor.submit(mesh_audit.write_report, path, {"writer": writer})
+                for writer in (1, 2)
+            ]
+
+        succeeded = []
+        for writer, attempt in enumerate(attempts, start=1):
+            error = attempt.exception()
+            if error is None:
+                succeeded.append(writer)
+            else:
+                self.assertIsInstance(error, ValueError)
+                self.assertIn("Destination already exists", str(error))
+        self.assertEqual(len(succeeded), 1)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"writer": succeeded[0]})
+
+    def test_json_output_removes_a_partial_report_on_write_failure(self):
+        path = self.root / "interrupted.json"
+        original_open = Path.open
+
+        class InterruptedWriter:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                self.stream.close()
+
+            def write(self, contents):
+                self.stream.write(contents[:3])
+                raise OSError("simulated interrupted write")
+
+        def failing_open(target, *args, **kwargs):
+            return InterruptedWriter(original_open(target, *args, **kwargs))
+
+        with patch.object(Path, "open", failing_open):
+            with self.assertRaisesRegex(OSError, "simulated interrupted write"):
+                mesh_audit.write_report(path, {"sample": 1})
+
+        self.assertFalse(path.exists())
+        mesh_audit.write_report(path, {"sample": 1})
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"sample": 1})
+
+    def test_help_explains_the_step_loader_and_stl_fallback(self):
+        code, stdout, stderr = self.run_main("--help")
+
+        self.assertEqual((code, stderr), (0, ""))
+        help_text = " ".join(stdout.split())
+        self.assertIn("STEP/STP needs an optional Trimesh loader", help_text)
+        self.assertIn("Export to STL if that loader is unavailable", help_text)
+
+    def test_step_without_loader_is_a_usage_error(self):
+        with patch.object(mesh_audit.trimesh, "available_formats", return_value={"stl"}):
+            for suffix in (".step", ".STP"):
+                with self.subTest(suffix=suffix):
+                    code, stdout, stderr = self.run_main(self.root / f"demo{suffix}")
+                    self.assertEqual((code, stdout), (2, ""))
+                    self.assertIn("STEP/STP requires an optional Trimesh loader", stderr)
+                    self.assertIn("Export an STL in millimeters", stderr)
+
+
+class ZHeightTests(unittest.TestCase):
+    def test_aligned_and_unaligned_ranges(self):
+        for minimum, maximum, step, expected in (
+            (5, 80, 10, [5, 15, 25, 35, 45, 55, 65, 75]),
+            (0, 0.3, 0.1, [0, 0.1, 0.2, 0.3]),
+            (0, 0.00045, 0.0002, [0, 0.0002, 0.0004]),
+            (-3, -3, 1, [-3]),
+        ):
+            with self.subTest(minimum=minimum, maximum=maximum, step=step):
+                self.assertEqual(mesh_audit.parse_z_list(None, minimum, maximum, step), expected)
+
+    def test_invalid_ranges(self):
+        for minimum, maximum, step, message in (
+            (0, 10, 0, "greater than zero"),
+            (0, 10, -1, "greater than zero"),
+            (10, 0, 1, "greater than or equal"),
+            (float("nan"), 10, 1, "must be finite"),
+            (0, float("inf"), 1, "must be finite"),
+            (0, 10, float("inf"), "must be finite"),
+            (-1e300, 1e300, 10, "too many samples"),
+        ):
+            with self.subTest(minimum=minimum, maximum=maximum, step=step):
+                with self.assertRaisesRegex(ValueError, message):
+                    mesh_audit.parse_z_list(None, minimum, maximum, step)
+
+    def test_explicit_heights_preserve_order_and_supersede_the_range(self):
+        self.assertEqual(mesh_audit.parse_z_list("5,, -2, 5", 100, 0, 0), [5, -2, 5])
+
+    def test_invalid_explicit_heights(self):
+        for values, message in (
+            ("", "at least one height"),
+            (",", "at least one height"),
+            ("1,nan", "all heights must be finite"),
+            ("inf", "all heights must be finite"),
+            ("1,abc", "comma-separated numbers"),
+        ):
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(ValueError, message):
+                    mesh_audit.parse_z_list(values, 0, 10, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
