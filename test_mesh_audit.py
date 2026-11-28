@@ -44,6 +44,14 @@ class MeshAuditTests(unittest.TestCase):
                 return error.code, stdout.getvalue(), stderr.getvalue()
         return 0, stdout.getvalue(), stderr.getvalue()
 
+    def compare_contours_at_zero(self, baseline, revised, report_path):
+        code, stdout, stderr = self.run_main(
+            baseline, "--compare", revised, "--z-list", "0", "--json-out", report_path,
+        )
+        self.assertEqual((code, stderr), (0, ""))
+        (delta,) = json.loads(report_path.read_bytes())["compare"]["z_slice_deltas"]
+        return stdout, delta["feature_matches"]
+
     def test_cli_reports_synthetic_stl_and_writes_json(self):
         heights = [5, 15, 25, 35, 45, 47.5, 55, 65, 75]
         source_bytes = self.source.read_bytes()
@@ -242,7 +250,7 @@ class MeshAuditTests(unittest.TestCase):
         trimesh.util.concatenate([ring(2, 4, 0, 10), original_box, ring(1, 2, -18, 5)]).export(baseline)
         revised = self.root / "revised.stl"
         revised_box = trimesh.creation.box(extents=[7, 5, 6]).apply_translation([-1, 0, 0])
-        trimesh.util.concatenate([ring(2.5, 4, 3, 11), revised_box, ring(1, 2, 18, 5)]).export(revised)
+        trimesh.util.concatenate([ring(2.5, 4, 3, 11), revised_box, ring(1.5, 2.5, 18, 5)]).export(revised)
         report_path = self.root / "matched.json"
 
         code, stdout, stderr = self.run_main(
@@ -260,16 +268,16 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual(delta["feature_matches"], {
             "islands": {
                 "matches": [
-                    {"baseline_index": 2, "compared_index": 2,
+                    {"baseline_index": 2, "compared_index": 2, "method": "overlap",
                      "bounds_delta_mm": {"x_min": 3, "x_max": 3, "y_min": 1, "y_max": 1}},
-                    {"baseline_index": 3, "compared_index": 1,
+                    {"baseline_index": 3, "compared_index": 1, "method": "overlap",
                      "bounds_delta_mm": {"x_min": -5.5, "x_max": -4.5, "y_min": 0.5, "y_max": -0.5}},
                 ],
                 "added": [3], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
             },
             "holes": {
                 "matches": [
-                    {"baseline_index": 2, "compared_index": 1,
+                    {"baseline_index": 2, "compared_index": 1, "method": "overlap",
                      "bounds_delta_mm": {"x_min": 2.5, "x_max": 3.5, "y_min": 0.5, "y_max": 1.5}},
                 ],
                 "added": [2], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
@@ -315,12 +323,126 @@ class MeshAuditTests(unittest.TestCase):
         # baseline strips. Accepting 2 -> 2 leaves 1 -> 1 available.
         self.assertEqual(delta["feature_matches"]["islands"], {
             "matches": [
-                {"baseline_index": 1, "compared_index": 1,
+                {"baseline_index": 1, "compared_index": 1, "method": "overlap",
                  "bounds_delta_mm": {"x_min": 3, "x_max": -6, "y_min": 0, "y_max": 0}},
-                {"baseline_index": 2, "compared_index": 2,
+                {"baseline_index": 2, "compared_index": 2, "method": "overlap",
                  "bounds_delta_mm": {"x_min": -7, "x_max": 0, "y_min": 0, "y_max": 0}},
             ],
             "added": [], "removed": [], "unresolved_baseline": [], "unresolved_compared": [],
+        })
+
+    def test_compare_matches_relocated_island_and_hole_after_small_resize(self):
+        trimesh = mesh_audit.trimesh
+        baseline = self.root / "original ring.stl"
+        revised = self.root / "relocated ring.stl"
+        trimesh.creation.annulus(r_min=2, r_max=4, height=6, sections=32).export(baseline)
+        changed = trimesh.creation.annulus(r_min=2.05, r_max=4.10, height=6, sections=64)
+        changed.apply_translation([30, -6, 0]).export(revised)
+        report_path = self.root / "relocated-ring.json"
+
+        stdout, features = self.compare_contours_at_zero(baseline, revised, report_path)
+
+        self.assertRegex(stdout, r"(?m)^ +Island 1 -> 1 \(shape\) +\|.*\| X\[\+29\.90, \+30\.10\] Y\[-6\.10, -5\.90\]$")
+        self.assertIn("Hole 1 -> 1 (shape)", stdout)
+        expected = {
+            "islands": {"x_min": 29.90, "x_max": 30.10, "y_min": -6.10, "y_max": -5.90},
+            "holes": {"x_min": 29.95, "x_max": 30.05, "y_min": -6.05, "y_max": -5.95},
+        }
+        for group, bounds_delta in expected.items():
+            with self.subTest(group=group):
+                self.assertEqual(features[group], {
+                    "matches": [{"baseline_index": 1, "compared_index": 1, "method": "shape",
+                                 "bounds_delta_mm": bounds_delta}],
+                    "added": [], "removed": [], "unresolved_baseline": [], "unresolved_compared": [],
+                })
+        repeated = self.root / "relocated-ring-repeated.json"
+        self.compare_contours_at_zero(baseline, revised, repeated)
+        self.assertEqual(report_path.read_bytes(), repeated.read_bytes())
+
+    def test_compare_requires_a_clear_lead_over_other_shape_candidates(self):
+        trimesh = mesh_audit.trimesh
+        baseline = self.root / "single ring.stl"
+        trimesh.creation.annulus(r_min=2, r_max=4, height=6).export(baseline)
+
+        for offset in (0, 0.001, 0.08):
+            with self.subTest(radius_offset=offset):
+                left = trimesh.creation.annulus(r_min=2, r_max=4, height=6).apply_translation([-15, 0, 0])
+                right = trimesh.creation.annulus(r_min=2 + offset, r_max=4 + offset, height=6)
+                right.apply_translation([15, 0, 0])
+                revised = self.root / f"plausible rings {offset}.stl"
+                trimesh.util.concatenate([left, right]).export(revised)
+                report_path = self.root / f"plausible-rings-{offset}.json"
+
+                stdout, features = self.compare_contours_at_zero(baseline, revised, report_path)
+
+                if offset < 0.01:
+                    self.assertIn("Island 1 unresolved (baseline)", stdout)
+                    self.assertIn("Hole 2 unresolved (compared)", stdout)
+                    expected = {
+                        "matches": [], "added": [], "removed": [],
+                        "unresolved_baseline": [1], "unresolved_compared": [1, 2],
+                    }
+                else:
+                    self.assertIn("Island 1 -> 1 (shape)", stdout)
+                    self.assertIn("Hole 2 added", stdout)
+                    expected = {
+                        "matches": [{"baseline_index": 1, "compared_index": 1, "method": "shape",
+                                     "bounds_delta_mm": {"x_min": -15, "x_max": -15, "y_min": 0, "y_max": 0}}],
+                        "added": [2], "removed": [], "unresolved_baseline": [], "unresolved_compared": [],
+                    }
+                for group in features.values():
+                    self.assertEqual(group, expected)
+
+    def test_compare_leaves_a_borderline_shape_match_unresolved(self):
+        trimesh = mesh_audit.trimesh
+        baseline = self.root / "original box.stl"
+        revised = self.root / "borderline relocated box.stl"
+        trimesh.creation.box(extents=[20, 12, 4]).export(baseline)
+        changed = trimesh.creation.box(extents=[20.9, 12, 4])
+        changed.apply_translation([50, 0, 0]).export(revised)
+
+        stdout, features = self.compare_contours_at_zero(baseline, revised, self.root / "borderline.json")
+
+        self.assertIn("Island 1 unresolved (baseline)", stdout)
+        self.assertIn("Island 1 unresolved (compared)", stdout)
+        self.assertEqual(features["islands"], {
+            "matches": [], "added": [], "removed": [], "unresolved_baseline": [1], "unresolved_compared": [1],
+        })
+
+    def test_compare_checks_boundary_shape_beyond_matching_extents_and_area(self):
+        trimesh = mesh_audit.trimesh
+        baseline = self.root / "left trapezoid.stl"
+        revised = self.root / "right trapezoid.stl"
+        triangles = [[0, 1, 2], [0, 2, 3]]
+        left = trimesh.creation.extrude_triangulation([(0, 0), (10, 0), (5, 8), (2, 8)], triangles, 4)
+        right = trimesh.creation.extrude_triangulation([(0, 0), (10, 0), (8, 8), (5, 8)], triangles, 4)
+        left.apply_translation([0, 0, -2]).export(baseline)
+        right.apply_translation([30, 0, -2]).export(revised)
+
+        _, features = self.compare_contours_at_zero(baseline, revised, self.root / "trapezoids.json")
+
+        # The reflected trapezoid has the same extents and area, but moving it
+        # back to the original center does not align its sloped edges.
+        self.assertEqual(features["islands"], {
+            "matches": [], "added": [1], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
+        })
+
+    def test_compare_keeps_overlap_match_ahead_of_remote_shape_candidate(self):
+        trimesh = mesh_audit.trimesh
+        baseline = self.root / "original box.stl"
+        revised = self.root / "near and remote boxes.stl"
+        original = trimesh.creation.box(extents=[6, 4, 6])
+        original.export(baseline)
+        nearby = trimesh.creation.box(extents=[8, 4, 6])
+        remote = original.copy().apply_translation([20, 0, 0])
+        trimesh.util.concatenate([nearby, remote]).export(revised)
+
+        _, features = self.compare_contours_at_zero(baseline, revised, self.root / "preferred-overlap.json")
+
+        self.assertEqual(features["islands"], {
+            "matches": [{"baseline_index": 1, "compared_index": 1, "method": "overlap",
+                         "bounds_delta_mm": {"x_min": -1, "x_max": 1, "y_min": 0, "y_max": 0}}],
+            "added": [2], "removed": [], "unresolved_baseline": [], "unresolved_compared": [],
         })
 
     def test_nested_solid_inside_hole_is_a_separate_island(self):
