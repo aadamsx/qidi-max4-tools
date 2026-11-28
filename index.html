@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Local QIDI Max4 automation guide covering project setup, job recipes, OrcaSlicer, and G-code audits.">
+<title>QIDI Max4 automation</title>
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f6f7f4;
+  --white: #fff;
+  --ink: #182721;
+  --muted: #465a52;
+  --rule: #d7e1db;
+  --accent: #0d674f;
+  --header: #112d25;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .23em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid #22885d; outline-offset: 3px; border-radius: 3px; }
+[hidden] { display: none !important; }
+.shell { width: min(73rem, calc(100% - 5rem)); margin-inline: auto; }
+.skip { position: absolute; z-index: 2; inset: .5rem auto auto .5rem; padding: .65rem 1rem; background: var(--white); transform: translateY(-150%); }
+.skip:focus { transform: none; }
+header { background: var(--header); color: #fff; border-bottom: .28rem solid #75c49c; }
+.hero { padding-block: clamp(2.5rem, 5.5vw, 4.6rem); }
+h1 { margin: 0; font-size: clamp(2.3rem, 5.5vw, 4.5rem); line-height: 1.02; font-weight: 730; letter-spacing: -.058em; }
+.hero p { margin: 1rem 0 0; max-width: 43rem; color: #dbebe0; font-size: clamp(1rem, 1.7vw, 1.16rem); }
+.layout { display: grid; grid-template-columns: minmax(10rem, 12rem) minmax(0, 1fr); gap: clamp(2rem, 5vw, 4rem); align-items: start; padding-block: 2.75rem 4rem; }
+nav { position: sticky; top: 2rem; border-inline-end: 1px solid var(--rule); padding-right: 1rem; }
+nav ul { list-style: none; margin: 0; padding: 0; }
+nav a { color: var(--muted); padding: .5rem .45rem; display: block; text-decoration: none; font-size: .91rem; font-weight: 640; line-height: 1.4; }
+nav a:hover { color: var(--accent); background: #e7f0e9; border-radius: .35rem; }
+main { min-width: 0; }
+section + section { margin-top: 2.65rem; padding-top: 2.35rem; border-top: 1px solid var(--rule); }
+h2, h3 { line-height: 1.2; letter-spacing: -.025em; }
+h2 { margin: 0 0 1rem; font-size: clamp(1.55rem, 3vw, 2rem); scroll-margin-top: 1rem; }
+h3 { margin: 1.85rem 0 .7rem; font-size: 1.16rem; }
+p { margin: .8rem 0; }
+main ul { padding-left: 1.3rem; margin: .9rem 0; }
+main li { margin: .4rem 0; }
+code { font: .85em/1.4 var(--mono); overflow-wrap: anywhere; background: #e8efe9; color: #213f32; padding: .13em .33em; border-radius: .22rem; }
+.table-wrap { margin: 1.1rem 0; border: 1px solid var(--rule); border-radius: .6rem; overflow: auto; background: var(--white); }
+table { width: 100%; border-collapse: collapse; font-size: .92rem; line-height: 1.55; }
+th, td { padding: .75rem .95rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+th { background: #e8efe9; color: #2d453b; font-size: .82rem; letter-spacing: .02em; }
+tr:last-child td { border-bottom: 0; }
+td:first-child { min-width: 6.5rem; }
+section[aria-labelledby="tool-inventory"] th:first-child { width: 13rem; }
+.snippet { margin: 1rem 0 1.4rem; background: #142a23; color: #e3f5e7; border-radius: .62rem; overflow: hidden; }
+.snippet-bar { border-bottom: 1px solid #456257; display: flex; align-items: center; justify-content: space-between; padding: .42rem .8rem .42rem 1.1rem; color: #d7eadc; font-size: .82rem; min-height: 2.7rem; font-weight: 650; }
+.copy { padding: .26rem .62rem; border: 1px solid #789a89; border-radius: .3rem; background: #203c31; color: #f0fff2; cursor: pointer; font: inherit; }
+.copy:hover { background: #325545; }
+.snippet pre { margin: 0; padding: .8rem 1.1rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.snippet pre code { background: transparent; color: inherit; padding: 0; line-height: 1.65; }
+footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: var(--muted); font-size: .9rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media (max-width: 760px) {
+  .shell { width: calc(100% - 2.1rem); }
+  .layout { display: block; padding-top: 1.2rem; }
+  nav { position: static; border-inline-end: 0; border-bottom: 1px solid var(--rule); padding: 0 0 .75rem; margin-bottom: 1.5rem; }
+  nav ul { display: flex; gap: .15rem .75rem; flex-wrap: wrap; }
+  nav a { padding: .35rem .15rem; }
+  th, td { padding: .6rem .56rem; }
+  table { font-size: .86rem; }
+  section[aria-labelledby="tool-inventory"] th:first-child { width: 40%; }
+}
+@media print {
+  body, header, .snippet, th { background: white; color: black; }
+  .hero p, .snippet-bar, code { color: black; }
+  .shell { width: 100%; }
+  .layout { display: block; padding-block: 1rem; }
+  .hero { padding-block: 1rem; }
+  nav, .copy, footer { display: none; }
+  .snippet, tr { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="shell hero">
+<h1>QIDI Max4 automation</h1>
+<p>This guide covers the automation files on this Mac, from preparing a model and its presets through auditing the slice and starting the print. Copy the commands as shown, without the iTerm prompt or the output below it.</p>
+</div></header>
+<div class="shell layout">
+<nav aria-label="On this page"><ul><li><a href="#project-initializer">From model to print</a></li>
+<li><a href="#tool-inventory">Tool inventory</a></li>
+<li><a href="#qidi-cli">QIDI command-line utility</a></li>
+<li><a href="#local-workflow">Local workflow</a></li>
+<li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
+<li><a href="#files-from-a-run">Files from a run</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#more-local-documentation">More local documentation</a></li></ul></nav>
+<main id="main">
+<section aria-labelledby="project-initializer"><h2 id="project-initializer">From model to print</h2>
+<p>This walkthrough builds a fresh <code>walkthrough-test-tag</code> project from the saved test-tag mesh and presets. For your own part, substitute your project name, model, and matching presets. Run the shell commands in iTerm. If <code>qidi</code> is unavailable, start with the <a href="#qidi-cli">QIDI command-line alias</a>.</p>
+
+<h3>1. Get the model onto one plate</h3>
+<h4>Starting with STL</h4>
+<ol>
+<li>Open the STL in OrcaSlicer’s Prepare view and check its dimensions in millimeters.</li>
+<li>For one part already in its intended print orientation, use the STL. If you rotate the part or place several parts, arrange them on one populated plate and use <strong>File → Save Project</strong> to save an Orca <code>.3mf</code>.</li>
+<li>Pass the chosen file with <code>--mesh</code>. The TOML will list one file, for example <code>source_files = ["part.stl"]</code> or <code>source_files = ["plate.3mf"]</code>.</li>
+</ol>
+<h4>Starting with STEP</h4>
+<ol>
+<li>Keep the STEP as the editable source. In CAD, export the print bodies as STL in millimeters, then follow the STL steps above.</li>
+<li>To prepare the layout directly in OrcaSlicer, use <strong>File → Import</strong> to open the STEP, check the resulting mesh dimensions, and orient the parts on a single plate. Use <strong>File → Save Project</strong> to save an Orca <code>.3mf</code>.</li>
+<li>Pass the exported STL or saved 3MF with <code>--mesh</code>. The automated slicer uses the input with auto-arrange off. See <a href="https://www.orcaslicer.com/wiki/general_settings/import_export">OrcaSlicer’s model and project guide</a>.</li>
+</ol>
+<p>For this walkthrough, use <code>/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag/test-tag.stl</code>. For a downloaded model, keep the original archive and its source with your project.</p>
+
+<h3>2. Choose the printer, process, filament, and plate</h3>
+<p>In OrcaSlicer’s Prepare view, select the Max4 nozzle variant that matches the installed nozzle. Choose the actual build plate and the filament you’ll feed. Then select the process for the part. The saved tag uses the settings in the last column. For the material-specific JSON and TOML edits, see <a href="#pla-plus-and-asa">Switch between PLA+ and ASA</a>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Input</th><th scope="col">What to choose</th><th scope="col">Test-tag example</th></tr></thead><tbody>
+<tr><td>Machine JSON</td><td>Printer model and physical nozzle size. Keep the correct bed boundaries and machine start and end G-code.</td><td><code>Qidi X-Max 4 0.4 nozzle</code></td></tr>
+<tr><td>Process JSON</td><td>Layer height, walls, infill, and speeds for this part. The automated slicer applies its own support changes to this preset during the audit.</td><td><code>0.20mm Standard @X-Max 4</code></td></tr>
+<tr><td>Filament JSON</td><td>Material profile for the actual spool, including first-layer and later-layer temperatures, cooling, flow ratio, and maximum volumetric speed.</td><td><code>Generic PLA @Qidi X-Max 4 0.4 nozzle</code>, the preset used with the QIDI PLA Rapido sample</td></tr>
+<tr><td>Bed type in TOML</td><td>Surface mounted on the printer. The filament preset provides temperatures for that surface.</td><td><code>Textured PEI Plate</code></td></tr>
+</tbody></table></div>
+
+<h3>3. Prepare the three preset JSON files</h3>
+<p>These examples show selected settings from the saved test-tag presets. Use the linked complete files with the <a href="#example-job-toml">generated TOML example</a>.</p>
+<p><strong>Machine preset.</strong> The printer model and nozzle size identify the hardware. The full file also includes bed exclusions, motion limits, and machine start and end G-code. <a href="projects/001-first-test-tag/sliced/profiles/printer.json">Open the complete printer.json</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>printer.json excerpt</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "type": "machine",
+  "name": "Qidi X-Max 4 0.4 nozzle",
+  "printer_model": "Qidi X-Max 4",
+  "printer_variant": "0.4",
+  "nozzle_diameter": ["0.4"],
+  "printable_area": ["0x0", "390x0", "390x390", "0x390"],
+  "printable_height": "340"
+}</code></pre></div>
+<p><strong>Process preset.</strong> This file sets how the part is printed. For example, <code>wall_loops</code> is the wall count and <code>sparse_infill_density</code> is the infill percentage. <a href="projects/001-first-test-tag/sliced/profiles/process.json">Open the complete process.json</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>process.json excerpt</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "type": "process",
+  "name": "0.20mm Standard @X-Max 4",
+  "layer_height": "0.2",
+  "initial_layer_print_height": "0.2",
+  "wall_loops": "2",
+  "sparse_infill_density": "15%",
+  "outer_wall_speed": ["200"]
+}</code></pre></div>
+<p><strong>Filament preset.</strong> This file describes the material. The nozzle and Textured PEI temperatures here are the first-layer and later-layer values from the saved PLA test tag. <a href="projects/001-first-test-tag/sliced/profiles/filament.json">Open the complete filament.json</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>filament.json excerpt</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "type": "filament",
+  "name": "Generic PLA @Qidi X-Max 4 0.4 nozzle",
+  "filament_type": ["PLA"],
+  "nozzle_temperature_initial_layer": ["220"],
+  "nozzle_temperature": ["220"],
+  "textured_plate_temp_initial_layer": ["55"],
+  "textured_plate_temp": ["55"],
+  "filament_flow_ratio": ["0.98"],
+  "filament_max_volumetric_speed": ["14"]
+}</code></pre></div>
+<p>For your own job, start with complete presets for your hardware and material. Edit the project copies and keep the existing JSON value formats, including quoted strings and arrays.</p>
+<p>To use settings you chose in OrcaSlicer, save the edited presets under new names. Use <strong>File → Export → Export Preset Bundle</strong> and extract the selected presets, or find their JSON files under <code>user/</code> via <strong>Help → Show Configuration Folder</strong>. Gather one <code>machine</code>, one <code>process</code>, and one <code>filament</code> file. See <a href="https://www.orcaslicer.com/wiki/general_settings/import_export">OrcaSlicer’s preset export guide</a> and <a href="https://www.orcaslicer.com/wiki/user_profiles/user_profiles">user profile locations</a>.</p>
+<p>Each file passed to the initializer must contain the resolved settings. If its <code>inherits</code> field names a parent, follow the parent chain and combine the files in order from the oldest base to the final preset. At each step, the child’s fields override the parent’s. Remove <code>inherits</code> from the combined copy after merging. The machine JSON must have <code>printer_model</code> set to <code>Qidi X-Max 4</code>. See <a href="https://www.orcaslicer.com/wiki/developer_reference/how_to_create_profiles">OrcaSlicer’s preset inheritance guide</a>.</p>
+<details>
+<summary>Flatten an inherited preset with Python</summary>
+<p>Use the exact preset names in <code>inherits</code> to find each parent file. Look in the export or configuration folder first. If a stock preset is packaged in an <code>.opc</code> cache, look for its <code>.json</code> in the source for the matching Orca preset release. The command below writes a new JSON file and leaves the input files in place. Replace the paths and insert any intermediate parents before the selected preset. Repeat for each preset that needs flattening. See the <a href="https://github.com/OrcaSlicer/OrcaSlicer">OrcaSlicer source repository</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Merge preset JSON files</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -I -B - \
+  '/path/to/exports/flattened-process.json' \
+  '/path/to/oldest-base.json' \
+  '/path/to/selected-process.json' &lt;&lt;'PY'
+import json
+from pathlib import Path
+import sys
+
+output, *inputs = map(Path, sys.argv[1:])
+settings = {}
+for path in inputs:
+    preset = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(preset, dict) or not preset.get("name"):
+        raise SystemExit(f"Expected a named Orca preset in {path}")
+    if (preset.get("inherits") or None) != settings.get("name"):
+        raise SystemExit(f"Supply the full parent chain in order before {path}")
+    settings.update(preset)
+
+kind = settings.get("type")
+if kind not in ("machine", "process", "filament"):
+    raise SystemExit("Expected a machine, process, or filament preset")
+if kind == "machine" and settings.get("printer_model") != "Qidi X-Max 4":
+    raise SystemExit("Expected a Qidi X-Max 4 machine preset")
+settings.pop("inherits", None)
+with output.open("x", encoding="utf-8") as file:
+    json.dump(settings, file, indent=2)
+    file.write("\n")
+PY</code></pre></div>
+</details>
+
+<h3 id="initialize-project">4. Initialize the project and check the TOML</h3>
+<p>Run the actual tool, <code>init_grip_project.py</code>, with a fresh project name. This command copies the tag’s mesh and presets into the new project. The initializer stops after local setup.</p>
+<div class="snippet"><div class="snippet-bar"><span>Initialize the test-tag walkthrough</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>tag_source='/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag'
+'/Users/aaron/Documents/QIDI Max4/tools/init_grip_project.py' \
+  --project walkthrough-test-tag \
+  --bed-type 'Textured PEI Plate' \
+  --mesh "$tag_source/test-tag.stl" \
+  --printer-json "$tag_source/sliced/profiles/printer.json" \
+  --process-json "$tag_source/sliced/profiles/process.json" \
+  --filament-json "$tag_source/sliced/profiles/filament.json"</code></pre></div>
+<p>Open <code>/Users/aaron/Documents/QIDI Max4/projects/walkthrough-test-tag/max4-auto-slice.toml</code>. Check that <code>source_files</code> names one mesh and the three preset keys point to the complete machine, process, and filament JSON files. <code>bed_type</code> names the physical build surface. The paths shown are relative to the TOML.</p>
+<div class="snippet" id="example-job-toml"><div class="snippet-bar"><span>Generated recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>source_files = ["test-tag.stl"]
+machine_preset = "sliced/profiles/printer.json"
+process_preset = "sliced/profiles/process.json"
+filament_preset = "sliced/profiles/filament.json"
+bed_type = "Textured PEI Plate"</code></pre></div>
+<p>When you use <code>--source-dir DIR</code>, the initializer searches for each input you left unspecified. If there are several matches, use the corresponding override flag to choose one. A missing mesh leaves <code>source_files = []</code>. The tool writes the starter recipe and returns exit status <code>1</code> when an input is still needed. If the terminal reports <code>Operation not permitted</code>, use a readable source folder or readable paths for the overrides.</p>
+<p>To finish a starter that already exists, such as <code>022-ergonomic-handle</code>, put one STL or saved Orca 3MF beside its TOML, add its filename to <code>source_files</code>, and place the three flattened JSON files at the recipe’s preset paths. Review the selected plate and presets before going on to slicing.</p>
+<details>
+<summary>Initializer options and defaults</summary>
+<div class="table-wrap"><table><thead><tr><th scope="col">Option</th><th scope="col">Behavior</th></tr></thead><tbody>
+<tr><td><code>--project NAME</code></td><td>Exact name of a new folder under <code>/Users/aaron/Documents/QIDI Max4/projects/</code>. Defaults to <code>022-ergonomic-handle</code>.</td></tr>
+<tr><td><code>--source-dir DIR</code></td><td>Recursively discover inputs without an override. Defaults to <code>/Users/aaron/Downloads/ergonomic-airsoft-handle-v1</code>.</td></tr>
+<tr><td><code>--bed-type TYPE</code></td><td>Defaults to <code>Textured PEI Plate</code>. Other choices are <code>Cool Plate</code>, <code>Engineering Plate</code>, and <code>High Temp Plate</code>.</td></tr>
+<tr><td><code>--mesh PATH</code></td><td>Copy one STL or arranged Orca 3MF beside the TOML.</td></tr>
+<tr><td><code>--printer-json PATH</code></td><td>Copy a flattened Max4 machine preset to <code>sliced/profiles/printer.json</code>.</td></tr>
+<tr><td><code>--process-json PATH</code></td><td>Copy a flattened process preset to <code>sliced/profiles/process.json</code>.</td></tr>
+<tr><td><code>--filament-json PATH</code></td><td>Copy a flattened filament preset to <code>sliced/profiles/filament.json</code>.</td></tr>
+</tbody></table></div>
+<p>Relative override paths are resolved from the current terminal directory. Preset discovery uses the JSON file’s <code>type</code> field.</p>
+</details>
+
+<h3 id="pla-plus-and-asa">Switch between PLA+ and ASA</h3>
+<p>Choose a separate, complete flattened filament preset for each spool. Save project copies as <code>sliced/profiles/filament-pla-plus.json</code> and <code>sliced/profiles/filament-asa.json</code>. The excerpts below show which fields to update in those copies. Use the Max4 machine preset for the installed nozzle. Both examples use the 0.4 mm nozzle and Textured PEI Plate.</p>
+<h4>SUNLU regular PLA+ Black</h4>
+<p>The first layer ran at 220°C, then the later-layer target was adjusted to 195°C during the print. Put 195°C in the fresh slice to reproduce that target from layer two. The bed was 55°C, the chamber heater was off, and the part fan was off for layer one and then ran at 100%. The Polar Cooler was on. If you start from the saved SUNLU preset, flatten its parent chain before applying these values. <a href="projects/006-xenomorph-wall-display/materials/sunlu-pla-plus/profiles/SUNLU-PLA-Plus-black-Max4-starting.json">Saved starting preset</a> · <a href="projects/006-xenomorph-wall-display/materials/sunlu-pla-plus/observations/2026-11-02-SUNLU-PLAplus-Black-195C.json">Recorded PLA+ settings</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>PLA+ filament JSON fields</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "filament_type": ["PLA"],
+  "nozzle_temperature_initial_layer": ["220"],
+  "nozzle_temperature": ["195"],
+  "textured_plate_temp_initial_layer": ["55"],
+  "textured_plate_temp": ["55"],
+  "chamber_temperature": ["0"],
+  "filament_max_volumetric_speed": ["8"],
+  "filament_flow_ratio": ["0.98"],
+  "enable_pressure_advance": ["1"],
+  "pressure_advance": ["0.034"],
+  "filament_retraction_length": ["0.8"],
+  "filament_retraction_speed": ["30"],
+  "close_fan_the_first_x_layers": ["1"],
+  "fan_min_speed": ["100"],
+  "fan_max_speed": ["100"]
+}</code></pre></div>
+<h4>SUNLU ASA Red</h4>
+<p>The compact exhaust adapter used 245°C throughout, a 100°C first-layer bed and 95°C afterward, and a 4.5 mm³/s flow cap. It ran with the chamber heater off, the exhaust at 100%, and the Polar Cooler on. The fan values below are the part and auxiliary cooling settings from that slice. Keep the enclosure draft-free and provide ventilation for ASA. Start with a complete ASA filament preset and use the saved slice export to check these values. <a href="projects/006-xenomorph-wall-display/exhaust-adapter/asa-direct-mount-4in/variants/two-inch-shorter-v11/sliced-asa245-no-support/effective-settings.json">Recorded ASA slice settings</a> · <a href="https://help.prusa3d.com/article/asa_1809?product=mk3-5">ASA printing guide</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>ASA filament JSON fields</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "filament_type": ["ASA"],
+  "nozzle_temperature_initial_layer": ["245"],
+  "nozzle_temperature": ["245"],
+  "textured_plate_temp_initial_layer": ["100"],
+  "textured_plate_temp": ["95"],
+  "chamber_temperature": ["0"],
+  "filament_max_volumetric_speed": ["4.5"],
+  "filament_flow_ratio": ["1"],
+  "enable_pressure_advance": ["0"],
+  "pressure_advance": ["0"],
+  "filament_retraction_length": ["0.8"],
+  "filament_retraction_speed": ["30"],
+  "close_fan_the_first_x_layers": ["3"],
+  "fan_min_speed": ["10"],
+  "fan_max_speed": ["20"],
+  "additional_cooling_fan_speed": ["0"],
+  "activate_air_filtration": ["1"],
+  "during_print_exhaust_fan_speed": ["100"]
+}</code></pre></div>
+<p>To use the adapter’s slow process settings, copy a complete process preset to <code>sliced/profiles/process-asa.json</code> and set the fields below. Choose brim settings for the part you’re printing. The recorded adapter used <code>no_brim</code>. <code>qidi slice</code> applies its own support tiers to the process preset, so its result can have different supports from the saved adapter.</p>
+<div class="snippet"><div class="snippet-bar"><span>ASA process JSON fields</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "layer_height": "0.2",
+  "initial_layer_print_height": "0.2",
+  "initial_layer_speed": ["18"],
+  "initial_layer_infill_speed": ["22"],
+  "outer_wall_speed": ["28"],
+  "inner_wall_speed": ["42"]
+}</code></pre></div>
+<h4>Choose the presets in the TOML</h4>
+<p>For a new project, pass the chosen material JSON with <code>--filament-json</code> and the selected process with <code>--process-json</code>. The initializer copies them to <code>sliced/profiles/filament.json</code> and <code>sliced/profiles/process.json</code> and writes the TOML. For a project that already exists, save the named copies first and use the matching block below in its <code>max4-auto-slice.toml</code>. Keep one <code>source_files</code> entry and the appropriate <code>machine_preset</code> entry in either case.</p>
+<div class="snippet"><div class="snippet-bar"><span>TOML for PLA+</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>process_preset = "sliced/profiles/process.json"
+filament_preset = "sliced/profiles/filament-pla-plus.json"
+bed_type = "Textured PEI Plate"</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>TOML for ASA with the slow process</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>process_preset = "sliced/profiles/process-asa.json"
+filament_preset = "sliced/profiles/filament-asa.json"
+bed_type = "Textured PEI Plate"</code></pre></div>
+<p><code>bed_type</code> selects the physical surface. The first-layer and later-layer temperatures for that surface come from the filament JSON. Slice again after switching material. In the newly accepted run, check <code>effective-settings.json</code> for the material, nozzle and bed temperatures, cooling, and flow limit. Confirm that the printer is set to feed the matching spool before uploading.</p>
+
+<h3>5. Slice locally and review the passing run</h3>
+<p><strong>Preset flattening.</strong> Check that all three JSON files named in the TOML exist. The initializer’s default names are <code>printer.json</code>, <code>process.json</code>, and <code>filament.json</code> under <code>sliced/profiles/</code>. If a preset uses <code>inherits</code>, merge its parent settings before removing that key. If a preset listed in the TOML is missing or still names a parent, <code>qidi slice</code> stops before OrcaSlicer starts.</p>
+<p>Run the local slice. The command reads the project’s <code>max4-auto-slice.toml</code>, tries the support tiers, and prints the accepted preview path when a tier passes. If the audit fails, open the most recent run’s <code>audit.json</code> or Orca logs and resolve the failure before continuing.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice and audit locally</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --project walkthrough-test-tag</code></pre></div>
+<p>After the slice passes, open its plate images or use <code>--orca</code> for the layer preview. Check that every intended part is present and correctly oriented. In Orca, inspect the first layer and the support, bridge, and overhang toolpaths. In the accepted tier directory, compare <code>effective-settings.json</code> with the nozzle, material, and bed settings you intended to use.</p>
+<div class="snippet"><div class="snippet-bar"><span>Preview in OrcaSlicer</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi preview --project walkthrough-test-tag --orca</code></pre></div>
+<p>Both preview and upload select the project’s latest passing tier when you give only <code>--project</code>. If another run has passed since your review, pass the exact tier directory you reviewed in place of <code>--project NAME</code>. The tier directory is two levels above the printed <code>sliced/preview.3mf</code> path.</p>
+
+<h3>6. Check the Max4, then upload and print</h3>
+<p>Check the printer state in iTerm. Wait for any current print to finish. Confirm that the plate is clear and seated, the installed nozzle and plate match the recipe, and the intended spool is loaded in the correct QIDI Box slot or external feed.</p>
+<div class="snippet"><div class="snippet-bar"><span>Check the current printer state</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status</code></pre></div>
+<p>Once you’ve reviewed the passing slice and confirmed the printer is idle and ready, upload and start it. The command re-audits the saved slice, verifies the uploaded bytes, and checks the live state before requesting a start.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload and start the reviewed slice</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --print --project walkthrough-test-tag</code></pre></div>
+<p>Look for the <code>Confirmed</code> message and use <code>qidi status</code> to check the job name and progress. Watch the first layer at the printer or on the printer camera. If the start is unconfirmed, check live status before trying again.</p>
+</section>
+<section aria-labelledby="tool-inventory"><h2 id="tool-inventory">Tool inventory</h2>
+<p>The shared tools live in <code>/Users/aaron/Documents/QIDI Max4/tools/</code>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">File</th><th scope="col">Purpose</th></tr></thead><tbody><tr><td><code>qidi.py</code></td><td>Unified terminal commands for slicing, auditing, previews, verified uploads, printer status, live controls, and print history.</td></tr>
+<tr><td><code>init_grip_project.py</code></td><td>Creates a project folder, copies a mesh and flattened presets, and writes the job TOML.</td></tr>
+<tr><td><code>auto_slice.py</code></td><td>Main local runner. Loads the job TOML, slices one plate with auto-arrange off, and tries the support tiers until one passes. Separate printer actions are available in the installed runner.</td></tr>
+<tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
+<tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
+<tr><td><code>print_max4.py</code></td><td>Legacy job runner, the shared Orca and Moonraker helpers, and the status, pause, resume, and cancel controls. Use <code>--slice-only</code> for a local run.</td></tr>
+<tr><td><code>printer_mcp.py</code></td><td>Command-line client for the configured QIDI Moonraker bridge. Its effects depend on the selected tool.</td></tr>
+<tr><td><code>slice_max4.py</code></td><td>Standalone local slicer with stock Max4 presets. It auto-arranges the input and writes to an output folder you select.</td></tr>
+<tr><td><code>orca_alpha_cli.py</code></td><td>Wrapper for the separate Orca Alpha app with an isolated data directory.</td></tr>
+<tr><td><code>orca_alpha_mcp.py</code></td><td>Client for the Alpha MCP’s profile discovery, local slice, and G-code metadata tools.</td></tr>
+<tr><td><code>test_auto_slice.py</code></td><td>Offline tests with synthetic G-code and mocked slicing and printer calls.</td></tr>
+<tr><td><code>test_init_grip_project.py</code></td><td>Offline tests for input discovery, overrides, recipe creation, and project isolation.</td></tr></tbody></table></div>
+<p>The active bridge registrations are read from <code>/Users/aaron/.codex/config.toml</code>. The reference copies are <code>/Users/aaron/Documents/QIDI Max4/config/codex-mcp.toml</code>, <code>orca-alpha-mcp.toml</code>, and <code>grok-qidi-mcp.toml</code> in that same config directory.</p>
+<p>The older project wrappers are under <code>/Users/aaron/Documents/QIDI Max4/projects/021-ergonomic-cheek-rest-assembly/</code>. <code>cheek_rest_pla_plus.zsh</code> is the renamed legacy slice-and-upload wrapper. <code>check_cheek_rest_run.zsh</code> checks a saved run’s files and checksums and probes Moonraker. Both belong to the older <code>test-pla-plus/run.*</code> workflow.</p>
+<p>That project has a job recipe for the shared runner (<code>max4-auto-slice.toml</code>), the baseline recipe (<code>max4-print.toml</code>), and two saved comparison recipes (<code>max4-print-organic-on-model.toml</code> and <code>max4-print-tree-hybrid.toml</code>).</p>
+</section>
+<section aria-labelledby="qidi-cli"><h2 id="qidi-cli">QIDI command-line utility</h2>
+<p>Add this line to <code>/Users/aaron/.zshrc</code> or paste it into the current iTerm session.</p>
+<div class="snippet"><div class="snippet-bar"><span>iTerm alias</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>alias qidi="/opt/homebrew/bin/python3 '/Users/aaron/Documents/QIDI Max4/tools/qidi.py'"</code></pre></div>
+<h3>Check the printer</h3>
+<p><code>status</code> shows printer and job state, active filename, progress, elapsed time, filament used, actual and target temperatures for the nozzle and bed, and speed and flow as percentages. <code>ping</code> checks the configured Moonraker <code>/server/info</code> endpoint with an eight-second total timeout.</p>
+<p>When the QIDI Box is enabled, <code>status</code> also shows <code>Box active</code>, <code>Auto-refill</code> as <code>ON</code> or <code>OFF</code> from <code>save_variables.variables.auto_reload_detect</code>, and <code>Backup slots</code> with the matching inserted slots or <code>(none matching)</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi ping
+qidi status</code></pre></div>
+<h3>Set QIDI Box Auto-Refill</h3>
+<p>Use <code>qidi refill on</code> to enable Auto-Refill or <code>qidi refill off</code> to disable it. The command writes <code>auto_reload_detect</code> with Klipper’s <code>SAVE_VARIABLE</code>, verifies the setting by reading it back, and lists matching <code>Backup slots</code>.</p>
+<h3>Review print history</h3>
+<p><code>history</code> reports the current or last Klipper job, Moonraker’s recorded jobs, and recent local <code>print-runs/</code> folders. Recorded jobs show start and end times, status, elapsed time, filament used, and layer count when available. <code>--limit N</code> defaults to ten entries per list. <code>--files</code> adds uploaded G-code from <code>gcodes</code> and the local G-code paths. Use <code>--project NAME</code> to narrow the local results to one project. Local runs and any available printer records still appear when a Moonraker query fails.</p>
+<div class="snippet"><div class="snippet-bar"><span>History and G-code files</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi history --limit 10 --files</code></pre></div>
+<h3>Slice, audit, and preview</h3>
+<p>Pass a job TOML with <code>--config PATH</code> or select the project directory name with <code>--project NAME</code>. With a selected project, <code>slice</code> uses its <code>max4-auto-slice.toml</code> if you omit <code>--config</code>. By default, slicing and auditing stay local.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice the test tag</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --config '/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag/max4-print.toml'</code></pre></div>
+<p><code>audit</code>, <code>preview</code>, and <code>upload</code> accept a tier path or its parent <code>auto-*</code> run. Supply <code>--project NAME</code> to select its latest recorded passing tier when omitting the path. <code>audit</code> reports the G-code and log measurements. <code>preview</code> extracts the plate and top PNGs into a new directory under <code>/tmp/</code> and opens them in Preview. Add <code>--orca</code> to open the saved 3MF in OrcaSlicer.</p>
+<div class="snippet"><div class="snippet-bar"><span>Review the test-tag run</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi audit --project 001-first-test-tag
+qidi preview --project 001-first-test-tag
+qidi preview --project 001-first-test-tag --orca</code></pre></div>
+<h3>Upload or start</h3>
+<p><code>upload</code> rechecks the saved audit and verifies the uploaded bytes. The default operation ends at upload. <code>slice --print</code> and <code>upload --print</code> explicitly request a start after the audit and verified upload. The runner checks that the printer is idle and ready before sending the start request.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload the test tag</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project 001-first-test-tag</code></pre></div>
+<p>Add <code>--require-refill</code> to <code>qidi upload</code> to require an enabled QIDI Box, Auto-Refill <code>ON</code>, and another inserted slot matching the active spool’s recorded filament, color, and vendor. If the check fails, the command stops before upload or print start, including with <code>--print</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload with an Auto-Refill check</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project 001-first-test-tag --require-refill</code></pre></div>
+<h3>Control the active job</h3>
+<ul>
+<li><code>qidi tune --temp C --speed PCT --bed C --flow PCT</code> sets and verifies the supplied overrides against Klipper’s readback. Use one or more flags. Temperatures are in Celsius. Speed and flow are percentages.</li>
+<li><code>qidi pause</code> pauses the active job. <code>qidi resume</code> resumes a paused job.</li>
+<li><code>qidi cancel --yes --filename 'EXACT_FILENAME.gcode'</code> cancels a job only when its active filename matches. Get the exact filename from <code>qidi status</code>.</li>
+</ul>
+<div class="snippet"><div class="snippet-bar"><span>Command help</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi --help
+qidi tune --help</code></pre></div>
+</section>
+<section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
+<h3>1. Choose a job TOML</h3>
+<p>For a new project and its first print, see <a href="#project-initializer">From model to print</a>.</p>
+<p>The TOML contains the source, machine preset, process preset, filament preset, and bed type. Paths can be absolute or relative to the TOML. Use flattened Orca JSON presets. For a multi-part plate, save the arranged objects as one native Orca 3MF, then put that single path in <code>source_files</code>. For a single part, you can use an STL.</p>
+<p>This is the existing first-test-tag recipe. Read it in <code>/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag/max4-print.toml</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>TOML</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>source_files = [&quot;test-tag.stl&quot;]
+machine_preset = &quot;sliced/profiles/printer.json&quot;
+process_preset = &quot;sliced/profiles/process.json&quot;
+filament_preset = &quot;sliced/profiles/filament.json&quot;
+bed_type = &quot;Textured PEI Plate&quot;</code></pre></div>
+<h3>2. Slice and audit locally</h3>
+<p>Run this first-test-tag example from any directory in iTerm.</p>
+<div class="snippet"><div class="snippet-bar"><span>iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 &#x27;/Users/aaron/Documents/QIDI Max4/tools/auto_slice.py&#x27; --config &#x27;/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag/max4-print.toml&#x27;</code></pre></div>
+<p>With exactly those arguments, the runner writes local files and stops after the audit. The installed runner can also upload an accepted attempt with <code>--upload-only</code>. The optional <code>--print</code> flag requests a print start after upload verification, so omit it for local review.</p>
+<h3>3. Open the accepted preview</h3>
+<p>Copy the path printed after <strong>Plate preview</strong> and open that <code>preview.3mf</code> in OrcaSlicer. Confirm the objects, plate, and expected filament. Examine the support and overhang toolpaths at the height recorded in <code>audit.json</code>.</p>
+</section>
+<section aria-labelledby="support-tiers-and-audit"><h2 id="support-tiers-and-audit">Support tiers and audit</h2>
+<p>The installed runner attempts these presets in order and stops at the first pass. It records failed and rejected attempts as well as the accepted one.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tier</th><th scope="col">Preset</th><th scope="col">How support changes</th></tr></thead><tbody><tr><td>0</td><td><code>base_organic</code></td><td>Organic tree supports from the build plate.</td></tr>
+<tr><td>1</td><td><code>organic_stiff</code></td><td>Organic tree supports with thicker branches and extra walls.</td></tr>
+<tr><td>2</td><td><code>organic_on_model</code></td><td>Organic tree supports may start on the model.</td></tr>
+<tr><td>3</td><td><code>normal_snug</code></td><td>Snug normal supports may start on the model.</td></tr></tbody></table></div>
+<p>Both gate limits must pass. The longest measured unsupported overhang-wall gap must be <strong>15.0 mm or less</strong>, and the logs must contain <strong>at most three</strong> <code>Potentially lost branch!</code> messages.</p>
+<ul><li><code>max_unsupported_gap_mm</code> credits nearby extrusion from the layer below, support at the top clearance, and earlier same-layer extrusion with backing of its own.</li>
+<li><code>max_direct_gap_mm</code> measures the longest gap before accounting for backed adjacent beads.</li>
+<li><code>worst_gap</code> records the saved part label when available, layer Z, G-code line, and sampled start XY in plate coordinates.</li>
+<li><code>support_top_z_distance</code> and <code>support_bottom_z_distance</code> are the effective nominal clearances. Physical support release, fit, and strength still need separate review.</li></ul>
+<p>To see the read-only auditor’s arguments, run this help command.</p>
+<div class="snippet"><div class="snippet-bar"><span>iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 &#x27;/Users/aaron/Documents/QIDI Max4/tools/audit_gcode.py&#x27; --help</code></pre></div>
+<p>Pass the new attempt directory to the auditor. It reads <code>sliced/plate_1.gcode</code> and the two Orca log files from that directory. A legacy folder containing only <code>slice.log</code> has a different layout.</p>
+</section>
+<section aria-labelledby="files-from-a-run"><h2 id="files-from-a-run">Files from a run</h2>
+<p>Look in <code>print-runs/auto-*/</code> beside the job TOML. Each attempted tier has its own subdirectory. Completed runs record the result at the top level.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">File or directory</th><th scope="col">What to look for</th></tr></thead><tbody><tr><td><code>inputs/</code> and <code>job.json</code></td><td>The copied source and machine and filament presets, plus a record of the job invocation.</td></tr>
+<tr><td><code>result.json</code></td><td>Which tier passed, if any.</td></tr>
+<tr><td><code>tier-*/audit.json</code></td><td>Acceptance status, metrics, and hashes for measured attempts, or a reason the attempt failed.</td></tr>
+<tr><td><code>tier-*/candidate-process.json</code> and <code>tier-*/profiles/</code></td><td>The candidate process settings and the preset snapshots passed to Orca.</td></tr>
+<tr><td><code>tier-*/effective-settings.json</code> and <code>tier-*/orca-command.json</code></td><td>The settings Orca reported and the exact slicer invocation.</td></tr>
+<tr><td><code>tier-*/orca.stdout.log</code> and <code>tier-*/orca.stderr.log</code></td><td>Slicer diagnostics. An empty stderr is normal on a successful run.</td></tr>
+<tr><td><code>tier-*/sliced/preview.3mf</code> and <code>tier-*/sliced/plate_1.gcode</code></td><td>Preview and local toolpaths from a successful slice.</td></tr></tbody></table></div>
+</section>
+<section aria-labelledby="troubleshooting"><h2 id="troubleshooting">Troubleshooting</h2>
+<ul><li><strong>Orca appears quiet.</strong> The runner reports elapsed slicing time. Orca’s detailed output goes into the tier’s two log files. Wait for the audit report after the <code>Auditing overhang paths and Orca logs</code> message.</li>
+<li><strong>The runner rejects a tier.</strong> Read <code>audit.json</code>. A measured gap or a warning count can fail the gate, and missing or unsupported G-code can prevent a measurement. The next tier gets a fresh folder.</li>
+<li><strong>The plate layout is rejected.</strong> Check that the job points to one STL or one native Orca 3MF with one populated plate. Auto-arrange is off.</li>
+<li><strong>OrcaSlicer exits with status <code>206</code>.</strong> In a single-STL job with <code>--arrange 0</code>, this usually points to raw STL coordinates outside the Max4’s <code>0..390 × 0..390 mm</code> printable bed. Center the mesh on the plate with <code>Z_min = 0</code>, then save the positioned model and slice again. <a href="https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.2/src/OrcaSlicer.cpp#L6099-L6113">OrcaSlicer print-volume check</a>.</li>
+<li><strong>An accepted run was edited afterward.</strong> The runner checks that the G-code, logs, and settings still match the recorded hashes when it reopens an accepted attempt for upload.</li>
+<li><strong>Expected material differs from the loaded spool.</strong> Check the filament preset in the TOML and the slicer’s effective material in <code>effective-settings.json</code>. The audit evaluates toolpaths using the saved settings.</li></ul>
+</section>
+<section aria-labelledby="more-local-documentation"><h2 id="more-local-documentation">More local documentation</h2>
+<ul><li><code>/Users/aaron/Documents/QIDI Max4/docs/print-max4-cli.md</code> covers the Python runners and job configuration.</li>
+<li><code>/Users/aaron/Documents/QIDI Max4/docs/orca-alpha-mcp.md</code> covers the Alpha app and its MCP bridge.</li>
+<li><code>/Users/aaron/Documents/QIDI Max4/docs/printer-mcp.md</code> covers the Moonraker integration.</li>
+<li><code>/Users/aaron/Documents/QIDI Max4/START-HERE.md</code> indexes the workspace and its guides.</li></ul>
+</section></main>
+</div>
+<footer><div class="shell"><a href="README.md">Markdown version</a></div></footer>
+<div id="copy-status" class="sr-only" role="status" aria-live="polite"></div>
+<script>
+const notice = document.querySelector('#copy-status');
+for (const button of document.querySelectorAll('.copy')) {
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    const code = button.closest('.snippet').querySelector('pre code');
+    let copied = false;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        copied = true;
+      } catch {}
+    }
+    if (!copied) {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      try { copied = document.execCommand('copy'); } catch {}
+    }
+    notice.textContent = copied ? 'Copied to clipboard.' : 'Text selected. Press Command-C to copy.';
+    button.textContent = copied ? 'Copied' : 'Selected';
+    clearTimeout(button.copyTimer);
+    button.copyTimer = setTimeout(() => { button.textContent = 'Copy'; }, 1800);
+  });
+}
+</script>
+</body>
+</html>
