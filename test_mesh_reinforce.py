@@ -1,0 +1,232 @@
+"""Offline CLI tests using disposable rectangular solids with known volumes."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+try:
+    import trimesh
+except ModuleNotFoundError as error:
+    if error.name not in {"numpy", "trimesh"}:
+        raise
+    trimesh = None
+
+
+def setUpModule():
+    if trimesh is None or "manifold" not in trimesh.boolean.engines_available:
+        raise unittest.SkipTest("Run mesh reinforcement tests with the modeling virtual environment.")
+
+
+class MeshReinforceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory(prefix="qidi-mesh-reinforce-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.recipe = self.root / "fixture recipe" / "reinforcement.toml"
+        self.recipe.parent.mkdir()
+        self.source = self.export_box("parts/base block.stl", [0, 0, 0], [10, 10, 10])
+        self.source_bytes = self.source.read_bytes()
+        self.output = self.recipe.parent / "result" / "reinforced block.stl"
+        self.report = self.recipe.parent / "result" / "reinforcement.json"
+        self.first = self.region("side_pad", "parts/side pad.stl", [8, 2, 2], [12, 6, 6])
+        self.second = self.region("end_pad", "parts/end pad.stl", [11, 3, 3], [14, 5, 5])
+
+    def export_box(self, relative, lower, upper):
+        path = self.recipe.parent / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        size = [b - a for a, b in zip(lower, upper)]
+        center = [(a + b) / 2 for a, b in zip(lower, upper)]
+        mesh = trimesh.creation.box(extents=size)
+        mesh.apply_translation(center)
+        mesh.export(path)
+        return path
+
+    def region(self, name, addition, lower, upper):
+        self.export_box(addition, lower, upper)
+        return dict(name=name, min_xyz=lower, max_xyz=upper, addition=addition)
+
+    def run_recipe(self, *regions, output=None, report=None):
+        paths = {
+            "source": self.source,
+            "output": self.output if output is None else output,
+            "report": self.report if report is None else report,
+        }
+        lines = [
+            f"{key} = {json.dumps(str(path.relative_to(self.recipe.parent)))}"
+            for key, path in paths.items()
+        ]
+        for region in regions:
+            lines.extend(["", "[[regions]]"])
+            lines.extend(f"{key} = {json.dumps(value)}" for key, value in region.items())
+        self.recipe.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        script = Path(__file__).with_name("mesh_reinforce.py").resolve()
+        return subprocess.run(
+            [sys.executable, "-B", str(script), str(self.recipe.relative_to(self.root))],
+            cwd=self.root, capture_output=True, text=True, timeout=30,
+        )
+
+    def assert_rejected(self, result, diagnostic):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertRegex(result.stderr.lower(), diagnostic)
+        self.assertEqual(self.source.read_bytes(), self.source_bytes)
+
+    def assert_new_outputs_absent(self):
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.report.exists())
+
+    def assert_record_matches_file(self, record, path):
+        self.assertEqual(Path(record["path"]), path)
+        self.assertEqual(record["sha256"], sha256(path.read_bytes()).hexdigest())
+
+    def test_ordered_regions_write_valid_stl_and_provenance(self):
+        features = [self.recipe.parent / region["addition"] for region in (self.first, self.second)]
+        feature_bytes = [path.read_bytes() for path in features]
+
+        result = self.run_recipe(self.first, self.second)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Wrote STL: {self.output}", result.stdout)
+        self.assertIn(f"Wrote JSON report: {self.report}", result.stdout)
+        self.assertEqual(self.source.read_bytes(), self.source_bytes)
+        self.assertEqual([path.read_bytes() for path in features], feature_bytes)
+        mesh = trimesh.load_mesh(self.output)
+        self.assertTrue(mesh.is_watertight)
+        self.assertTrue(mesh.is_winding_consistent)
+        self.assertAlmostEqual(mesh.volume, 1040)
+        self.assertEqual(mesh.bounds.tolist(), [[0, 0, 0], [14, 10, 10]])
+
+        audit = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assert_record_matches_file(audit["recipe"], self.recipe)
+        self.assert_record_matches_file(audit["source"], self.source)
+        self.assert_record_matches_file(audit["output"], self.output)
+        self.assertIn("manifold", json.dumps(audit["engine"]).lower())
+        self.assertAlmostEqual(audit["source"]["volume_mm3"], 1000)
+        self.assertAlmostEqual(audit["output"]["volume_mm3"], mesh.volume)
+        self.assertEqual(audit["output"]["bounds_mm"], mesh.bounds.tolist())
+        self.assertTrue(audit["output"]["watertight"])
+        self.assertTrue(audit["output"]["winding_consistent"])
+        self.assertEqual([region["name"] for region in audit["regions"]], ["side_pad", "end_pad"])
+        for record, config, feature, overlap, added in zip(
+            audit["regions"], (self.first, self.second), features, (32, 4), (32, 8),
+        ):
+            self.assert_record_matches_file(record["addition"], feature)
+            self.assertEqual(record["min_xyz"], config["min_xyz"])
+            self.assertEqual(record["max_xyz"], config["max_xyz"])
+            self.assertAlmostEqual(record["overlap_mm3"], overlap)
+            self.assertAlmostEqual(record["added_volume_mm3"], added)
+
+    def test_same_inputs_and_regions_produce_the_same_stl_bytes(self):
+        repeated_output = self.output.with_name("repeated.stl")
+        repeated_report = self.report.with_name("repeated.json")
+        first = self.run_recipe(self.first, self.second)
+        second = self.run_recipe(self.first, self.second, output=repeated_output, report=repeated_report)
+
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.output.read_bytes(), repeated_output.read_bytes())
+
+    def test_later_feature_outside_its_region_leaves_no_outputs(self):
+        too_small = {**self.second, "max_xyz": [13, 5, 5]}
+
+        result = self.run_recipe(self.first, too_small)
+
+        self.assert_rejected(result, r"outside|bounds|fit|contain")
+        self.assert_new_outputs_absent()
+
+    def test_detached_and_face_only_features_do_not_overlap(self):
+        for minimum_x in (10, 11):
+            with self.subTest(minimum_x=minimum_x):
+                feature = self.region("loose_pad", "parts/loose.stl", [minimum_x, 2, 2], [13, 4, 4])
+
+                result = self.run_recipe(feature)
+
+                self.assert_rejected(result, r"overlap|intersect|touch|disconnect")
+                self.assert_new_outputs_absent()
+
+    def test_contained_feature_does_not_add_volume(self):
+        feature = self.region("inside_pad", "parts/inside.stl", [2, 2, 2], [3, 3, 3])
+
+        result = self.run_recipe(feature)
+
+        self.assert_rejected(result, r"added|increase|add.*volume|no new|contained")
+        self.assert_new_outputs_absent()
+
+    def test_duplicate_names_are_rejected(self):
+        result = self.run_recipe(self.first, {**self.second, "name": self.first["name"]})
+
+        self.assert_rejected(result, "duplicate|unique|already")
+        self.assert_new_outputs_absent()
+
+    def test_reversed_and_collapsed_region_limits_are_rejected(self):
+        for minimum_x in (12, 13):
+            with self.subTest(minimum_x=minimum_x):
+                invalid = {**self.first, "min_xyz": [minimum_x, 2, 2]}
+
+                result = self.run_recipe(invalid)
+
+                self.assert_rejected(result, "min_xyz|max_xyz|bounds|minimum")
+                self.assert_new_outputs_absent()
+
+    def test_decimal_region_accepts_float32_stl_rounding(self):
+        feature = self.region("fractional_pad", "parts/fractional.stl", [9, 2, 2], [10.3, 3.3, 4.3])
+        mesh = trimesh.load_mesh(self.recipe.parent / feature["addition"])
+        self.assertGreater(mesh.bounds[1][0], feature["max_xyz"][0])
+
+        result = self.run_recipe(feature)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(trimesh.load_mesh(self.output).is_watertight)
+
+    def test_existing_output_or_report_is_preserved(self):
+        self.output.parent.mkdir()
+        for existing, other in ((self.output, self.report), (self.report, self.output)):
+            with self.subTest(existing=existing.name):
+                existing.write_bytes(b"preserve these bytes")
+                self.addCleanup(existing.unlink, missing_ok=True)
+
+                result = self.run_recipe(self.first)
+
+                self.assert_rejected(result, "already exists|refus|overwrite")
+                self.assertEqual(existing.read_bytes(), b"preserve these bytes")
+                self.assertFalse(other.exists())
+                existing.unlink()
+
+    def test_source_mesh_cannot_be_used_as_output(self):
+        result = self.run_recipe(self.first, output=self.source)
+
+        self.assert_rejected(result, "source|input|already exists|overwrite")
+        self.assertFalse(self.report.exists())
+
+    def test_dangling_output_symlink_is_preserved(self):
+        self.output.parent.mkdir()
+        missing = self.root / "unused.stl"
+        self.output.symlink_to(missing)
+
+        result = self.run_recipe(self.first)
+
+        self.assert_rejected(result, "already exists|symlink|refus|overwrite")
+        self.assertTrue(self.output.is_symlink())
+        self.assertFalse(missing.exists())
+        self.assertFalse(self.report.exists())
+
+    def test_report_collision_during_write_removes_only_the_new_stl(self):
+        from mesh_reinforce import write_outputs
+
+        self.report.parent.mkdir()
+        self.report.write_bytes(b"existing report")
+
+        with self.assertRaises(FileExistsError):
+            write_outputs({self.output: b"new output", self.report: b"new report"})
+
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.report.read_bytes(), b"existing report")
+
+
+if __name__ == "__main__":
+    unittest.main()
