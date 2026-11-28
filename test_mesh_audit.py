@@ -77,12 +77,124 @@ class MeshAuditTests(unittest.TestCase):
         )
         self.assertTrue(report["watertight"])
         self.assertTrue(report["winding_consistent"])
+        self.assertNotIn("wall_thickness", report)
+        self.assertNotIn("steps", report)
         self.assertEqual([row["z_mm"] for row in report["z_slices"]], heights)
         interior = report["z_slices"][3]
         self.assertTrue(interior["present"])
         self.assertEqual((interior["x_span"], interior["y_span"]), (20, 12))
         self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
         self.assertEqual(self.source.read_bytes(), source_bytes)
+
+    def test_stepped_block_reports_solid_spans_and_signed_steps(self):
+        if "manifold" not in mesh_audit.trimesh.boolean.engines_available:
+            self.skipTest("The stepped-block fixture needs manifold3d.")
+        from manifold3d import Manifold
+
+        base = Manifold.cube((20, 12, 4))
+        top = Manifold.cube((10, 12, 3)).translate((10, 0, 3))
+        slot = Manifold.cube((2, 4, 6)).translate((7, 4, -1))
+        geometry = (base + top - slot).to_mesh()
+        stepped = self.root / "stepped-block.stl"
+        mesh_audit.trimesh.Trimesh(
+            vertices=geometry.vert_properties[:, :3], faces=geometry.tri_verts,
+        ).export(stepped)
+        original = stepped.read_bytes()
+        report_path = self.root / "measurements.json"
+
+        code, _, stderr = self.run_main(
+            stepped, "--z-list", "2,5",
+            "--wall-thickness", "x", "6", "2",
+            "--wall-thickness", "y", "8", "2",
+            "--wall-thickness", "z", "5", "3",
+            "--wall-thickness", "z", "8", "6",
+            "--step", "z", "max", "5", "3", "15", "3",
+            "--step", "z", "max", "15", "3", "5", "3",
+            "--step", "z", "min", "5", "3", "15", "3",
+            "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(stepped.read_bytes(), original)
+        expected_walls = [
+            ("x", {"y": 6, "z": 2}, "measured", [(0, 7, 7), (9, 20, 11)]),
+            ("y", {"x": 8, "z": 2}, "measured", [(0, 4, 4), (8, 12, 4)]),
+            ("z", {"x": 5, "y": 3}, "measured", [(0, 4, 4)]),
+            ("z", {"x": 8, "y": 6}, "empty", []),
+        ]
+        self.assertEqual(len(report["wall_thickness"]), len(expected_walls))
+        for wall, (axis, at, status, spans) in zip(report["wall_thickness"], expected_walls):
+            with self.subTest(axis=axis, at=at):
+                self.assertEqual((wall["axis"], wall["at_mm"], wall["status"]), (axis, at, status))
+                self.assertEqual(
+                    [(span["min_mm"], span["max_mm"], span["thickness_mm"]) for span in wall["spans"]],
+                    spans,
+                )
+        self.assertEqual(len(report["steps"]), 3)
+        up, down, bottom = report["steps"]
+        self.assertEqual(up["axis"], "z")
+        self.assertEqual(up["side"], "max")
+        self.assertEqual(
+            up["first"], {"at_mm": {"x": 5, "y": 3}, "position_mm": 4, "status": "measured"},
+        )
+        self.assertEqual(
+            up["second"], {"at_mm": {"x": 15, "y": 3}, "position_mm": 6, "status": "measured"},
+        )
+        self.assertEqual([up["delta_mm"], down["delta_mm"], bottom["delta_mm"]], [2, -2, 0])
+        self.assertEqual(bottom["side"], "min")
+        self.assertEqual(bottom["first"]["position_mm"], 0)
+        self.assertEqual(bottom["second"]["position_mm"], 0)
+
+    def test_measurements_distinguish_misses_from_boundary_lines(self):
+        report_path = self.root / "misses.json"
+        code, _, stderr = self.run_main(
+            self.source, "--z-list", "5",
+            "--wall-thickness", "x", "20", "2",
+            "--wall-thickness", "x", "0", "2",
+            "--step", "z", "max", "5", "3", "25", "3",
+            "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        miss, boundary = report["wall_thickness"]
+        self.assertEqual((miss["status"], miss["spans"]), ("empty", []))
+        self.assertEqual((boundary["status"], boundary["spans"]), ("ambiguous", []))
+        (step,) = report["steps"]
+        self.assertEqual(step["first"]["position_mm"], 70)
+        self.assertEqual(
+            step["second"], {"at_mm": {"x": 25, "y": 3}, "position_mm": None, "status": "empty"},
+        )
+        self.assertIsNone(step["delta_mm"])
+
+    def test_invalid_measurement_arguments_are_usage_errors(self):
+        report_path = self.root / "unused.json"
+        for args in (
+            ("--wall-thickness", "w", "1", "2"),
+            ("--wall-thickness", "x", "nan", "2"),
+            ("--wall-thickness", "y", "2"),
+            ("--step", "z", "middle", "5", "3", "15", "3"),
+            ("--step", "z", "max", "5", "3", "15", "inf"),
+        ):
+            with self.subTest(args=args):
+                code, stdout, stderr = self.run_main(self.source, "--json-out", report_path, *args)
+                self.assertEqual((code, stdout), (2, ""))
+                self.assertIn(args[0], stderr.splitlines()[-1])
+                self.assertFalse(report_path.exists())
+
+    def test_open_mesh_allows_cross_sections_but_rejects_measurements(self):
+        open_mesh = mesh_audit.trimesh.creation.box(extents=(20, 12, 10))
+        open_mesh.update_faces(list(range(len(open_mesh.faces) - 1)))
+        open_path = self.root / "open.stl"
+        open_mesh.export(open_path)
+        code, stdout, stderr = self.run_main(open_path, "--z-list", "2")
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("watertight=False", stdout)
+
+        code, _, stderr = self.run_main(open_path, "--wall-thickness", "z", "2", "3")
+        self.assertEqual(code, 2)
+        self.assertIn("watertight", stderr)
 
     def test_default_range_stops_at_75_and_writes_nothing(self):
         code, stdout, stderr = self.run_main(self.source)

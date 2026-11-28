@@ -10,6 +10,10 @@ import numpy as np
 import trimesh
 
 
+AXES = "xyz"
+PROBE_TOLERANCE_MM = 1e-8
+
+
 def parse_z_list(raw: str | None, z_min: float, z_max: float, step: float) -> list[float]:
     if raw is not None:
         try:
@@ -33,6 +37,102 @@ def parse_z_list(raw: str | None, z_min: float, z_max: float, step: float) -> li
     if count > sys.maxsize:
         raise ValueError("The Z range requests too many samples. Increase --z-step or use --z-list.")
     return [float(start + index * increment) for index in range(count)]
+
+
+def parse_probe(axis: str, coordinates: list[str], flag: str) -> tuple[int, list[float]]:
+    if axis not in tuple(AXES):
+        raise ValueError(f"{flag} AXIS must be x, y, or z.")
+    try:
+        values = [float(coordinate) for coordinate in coordinates]
+    except ValueError:
+        raise ValueError(f"{flag} coordinates must be finite numbers in mm.") from None
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError(f"{flag} coordinates must be finite numbers in mm.")
+    return AXES.index(axis), values
+
+
+def cross_2d(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    return left[..., 0] * right[..., 1] - left[..., 1] * right[..., 0]
+
+
+def probe_mesh(mesh: trimesh.Trimesh, axis: int, point: list[float]) -> dict:
+    transverse = [index for index in range(3) if index != axis]
+    result = {
+        "at_mm": {AXES[index]: value for index, value in zip(transverse, point)},
+        "status": "empty",
+        "spans": [],
+    }
+    tolerance = PROBE_TOLERANCE_MM
+    triangles = mesh.triangles
+    projection = triangles[:, :, transverse]
+    candidates = np.all((projection.min(axis=1) - tolerance <= point)
+                        & (point <= projection.max(axis=1) + tolerance), axis=1)
+    if not candidates.any():
+        return result
+
+    # Intersect the axis line with triangles by treating it as a point in the
+    # plane of the other two axes. Interpolate along the axis at each crossing.
+    projection = projection[candidates]
+    edges = np.roll(projection, -1, axis=1) - projection
+    side_areas = cross_2d(edges, point - projection)
+    lengths = np.linalg.norm(edges, axis=2)
+    areas = cross_2d(edges[:, 0], edges[:, 1])
+    longest = lengths.argmax(axis=1)
+    rows = np.arange(len(projection))
+    area_tolerance = tolerance * lengths[rows, longest]
+    parallel = np.abs(areas) <= area_tolerance
+    if np.any(parallel & (np.abs(side_areas[rows, longest]) <= area_tolerance)):
+        return dict(result, status="ambiguous")
+
+    inside = np.all(side_areas * np.sign(areas[:, None]) >= -tolerance * lengths, axis=1)
+    hit = inside & ~parallel
+    if not hit.any():
+        return result
+    weights = np.roll(side_areas[hit], -1, axis=1) / areas[hit, None]
+    positions = np.sum(weights * triangles[candidates][hit, :, axis], axis=1)
+    normals = mesh.face_normals[candidates][hit, axis]
+
+    # Shared triangle edges can report the same crossing twice. A coincident
+    # entry and exit indicates a tangent, where there is no unique wall span.
+    crossings = []
+    for index in np.argsort(positions):
+        position, direction = float(positions[index]), np.sign(normals[index])
+        if crossings and position - crossings[-1][0] <= tolerance:
+            if direction != crossings[-1][1]:
+                return dict(result, status="ambiguous")
+        else:
+            crossings.append((position, direction))
+
+    entries, exits = crossings[::2], crossings[1::2]
+    if len(entries) != len(exits) or any(
+        entry[1] != -1 or exit_[1] != 1 for entry, exit_ in zip(entries, exits)
+    ):
+        return dict(result, status="ambiguous")
+    spans = [
+        {"min_mm": round(start, 8), "max_mm": round(end, 8), "thickness_mm": round(end - start, 8)}
+        for (start, _), (end, _) in zip(entries, exits)
+    ]
+    return dict(result, status="measured", spans=spans)
+
+
+def measure_step(mesh: trimesh.Trimesh, axis: int, side: str, coordinates: list[float]) -> dict:
+    samples = []
+    for point in (coordinates[:2], coordinates[2:]):
+        probe = probe_mesh(mesh, axis, point)
+        spans = probe.pop("spans")
+        position = None
+        if spans:
+            position = spans[0]["min_mm"] if side == "min" else spans[-1]["max_mm"]
+        samples.append(dict(probe, position_mm=position))
+    first, second = samples
+    delta = None
+    if first["position_mm"] is not None and second["position_mm"] is not None:
+        delta = round(second["position_mm"] - first["position_mm"], 8)
+    return {"axis": AXES[axis], "side": side, "first": first, "second": second, "delta_mm": delta}
+
+
+def format_point(point: dict) -> str:
+    return ", ".join(f"{axis.upper()}={value:g}" for axis, value in point.items()) + " mm"
 
 
 def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: float = 2.0) -> dict:
@@ -101,7 +201,7 @@ def write_report(path: Path, report: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Inspect mesh cross-sections and XYZ bounds.")
+    parser = argparse.ArgumentParser(description="Inspect mesh cross-sections, XYZ bounds, wall spans, and surface steps.")
     parser.add_argument(
         "mesh_path",
         help="Path to an STL file. STEP/STP needs an optional Trimesh loader. "
@@ -112,11 +212,29 @@ def main() -> None:
     parser.add_argument("--z-max", type=float, default=80.0, help="Upper Z limit in mm when --z-list is omitted")
     parser.add_argument("--z-step", type=float, default=10.0, help="Positive Z step in mm when --z-list is omitted")
     parser.add_argument("--y-band", type=float, default=2.0, help="Half-band width (mm) around mid-Y for X span check")
+    parser.add_argument(
+        "--wall-thickness", nargs=3, action="append", default=[], metavar=("AXIS", "U", "V"),
+        help="Measure solid spans along x, y, or z at U and V (mm). Repeatable. "
+             "U and V are the other two axes in XYZ order.",
+    )
+    parser.add_argument(
+        "--step", nargs=6, action="append", default=[], metavar=("AXIS", "SIDE", "U1", "V1", "U2", "V2"),
+        help="Measure the signed change in the min or max surface along AXIS from probe 1 to 2. "
+             "Repeatable. U and V are the other two axes in XYZ order (mm).",
+    )
     parser.add_argument("--json-out", help="Write the full JSON report to a new file")
     args = parser.parse_args()
 
     try:
         z_values = parse_z_list(args.z_list, args.z_min, args.z_max, args.z_step)
+        walls = [parse_probe(axis, coordinates, "--wall-thickness")
+                 for axis, *coordinates in args.wall_thickness]
+        steps = []
+        for axis, side, *coordinates in args.step:
+            if side not in {"min", "max"}:
+                raise ValueError("--step SIDE must be min or max.")
+            axis_index, point_pair = parse_probe(axis, coordinates, "--step")
+            steps.append((axis_index, side, point_pair))
     except ValueError as error:
         parser.error(str(error))
 
@@ -131,8 +249,15 @@ def main() -> None:
     else:
         mesh = loaded
 
+    if (walls or steps) and not mesh.is_volume:
+        parser.error("Wall thickness and step probes require a watertight mesh with consistent outward winding.")
     report = summarize_mesh(mesh, z_values, y_band_mm=args.y_band)
     report["source_file"] = str(src)
+    if walls:
+        report["wall_thickness"] = [dict(probe_mesh(mesh, axis, point), axis=AXES[axis])
+                                    for axis, point in walls]
+    if steps:
+        report["steps"] = [measure_step(mesh, axis, side, point_pair) for axis, side, point_pair in steps]
 
     print(f"File: {src.name} | watertight={report['watertight']} | faces={report['faces']}")
     b = report["bounds_mm"]
@@ -146,6 +271,20 @@ def main() -> None:
             f"  Z={s['z_mm']:6.2f} mm: X[{s['x_min']:6.2f}, {s['x_max']:6.2f}] (span {s['x_span']:5.2f}) "
             f"| Y[{s['y_min']:6.2f}, {s['y_max']:6.2f}] (span {s['y_span']:5.2f}) | ent={s['entities']}{mid_str}"
         )
+
+    for wall in report.get("wall_thickness", []):
+        location = format_point(wall["at_mm"])
+        spans = ", ".join(f"{span['thickness_mm']:g} mm [{span['min_mm']:g}, {span['max_mm']:g}]"
+                          for span in wall["spans"])
+        print(f"  Wall thickness along {wall['axis'].upper()} at {location}: {spans or wall['status']}")
+    for step in report.get("steps", []):
+        first, second = step["first"], step["second"]
+        locations = f"({format_point(first['at_mm'])}) to ({format_point(second['at_mm'])})"
+        if step["delta_mm"] is None:
+            change = f"unavailable ({first['status']} to {second['status']})"
+        else:
+            change = f"{first['position_mm']:g} to {second['position_mm']:g} mm ({step['delta_mm']:+g} mm)"
+        print(f"  Step along {step['axis'].upper()} ({step['side']}) {locations}: {change}")
 
     if args.json_out:
         out_path = Path(args.json_out).expanduser().absolute()
