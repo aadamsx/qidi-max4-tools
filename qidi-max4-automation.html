@@ -95,6 +95,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
 <li><a href="#orca-alpha-to-print">Orca Alpha to print</a></li>
+<li><a href="#mesh-audit">Inspect an STL mesh</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
 <li><a href="#tier-2-preview">Check tier 2 in Orca</a></li>
@@ -121,6 +122,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 </ol>
 <p>For this walkthrough, use <code>/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag/test-tag.stl</code>. For a downloaded model, keep the original archive and its source with your project.</p>
 
+<p>To verify the STL’s dimensions or inspect the profile at specific heights before slicing, see <a href="#mesh-audit">Inspect an STL mesh</a>.</p>
 <h3>2. Choose the printer, process, filament, and plate</h3>
 <p>In OrcaSlicer’s Prepare view, select the Max4 nozzle variant that matches the installed nozzle. Choose the actual build plate and the filament you’ll feed. Then select the process for the part. The saved tag uses the settings in the last column. For the material-specific JSON and TOML edits, see <a href="#pla-plus-and-asa">Switch between PLA+ and ASA</a>.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Input</th><th scope="col">What to choose</th><th scope="col">Test-tag example</th></tr></thead><tbody>
@@ -314,6 +316,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th scope="col">File</th><th scope="col">Purpose</th></tr></thead><tbody><tr><td><code>qidi.py</code></td><td>Unified terminal commands for slicing, auditing, previews, verified uploads, printer status, live controls, and print history.</td></tr>
 <tr><td><code>init_grip_project.py</code></td><td>Creates a project folder, copies a mesh and flattened presets, and writes the job TOML.</td></tr>
 <tr><td><code>auto_slice.py</code></td><td>Main local runner. Loads the job TOML, slices one plate with auto-arrange off, and tries the support tiers until one passes. Separate printer actions are available in the installed runner.</td></tr>
+<tr><td><a href="#mesh-audit"><code>mesh_audit.py</code></a></td><td>Inspect STL geometry before slicing. Reports the XYZ bounds, topology checks, and horizontal cross-sections.</td></tr>
 <tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
 <tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
 <tr><td><code>print_max4.py</code></td><td>Legacy job runner, the shared Orca and Moonraker helpers, and the status, pause, resume, and cancel controls. Use <code>--slice-only</code> for a local run.</td></tr>
@@ -408,6 +411,8 @@ qidi tune --help</code></pre></div>
 <p>Use when calling the support-tier runner directly, for example from a script that already knows the recipe path. It saves a new run with a preview, G-code, and audit reports. The <a href="#job-utilities">script arguments</a> also cover rechecking and uploading a saved attempt.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the local slice and audit directly</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/auto_slice.py" \
   --config "$HOME/Documents/QIDI Max4/projects/demo-bracket/max4-auto-slice.toml"</code></pre></div>
+<h4 id="example-mesh-audit"><code>mesh_audit.py</code></h4>
+<p>Use to check the exported mesh’s dimensions and inspect its cross-sections at known heights. See the <a href="#mesh-audit">mesh audit examples and full reference</a>.</p>
 <h4 id="example-audit-gcode"><code>audit_gcode.py</code></h4>
 <p>Use to get a JSON report from a specific saved tier for comparison or troubleshooting. Give it the directory containing both Orca CLI logs and <code>sliced/plate_1.gcode</code>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the full-slice metrics</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/audit_gcode.py" \
@@ -465,6 +470,7 @@ qidi tune --help</code></pre></div>
 <tr><td><code>auto_slice.py --upload-only ATTEMPT_DIR [--print]</code></td><td>Re-audit the recorded passing tier, verify its saved hashes, then upload and read back the bytes. Add <code>--print</code> to start the verified file.</td></tr>
 <tr><td><code>print_max4.py --config TOML [--slice-only | --start] [FILE ...]</code></td><td>Prepare one plate from one or more STLs, one Orca project 3MF, or one reviewed G-code file. Explicit files replace the TOML source list. The default uploads and verifies. <code>--slice-only</code> keeps model inputs local. <code>--start</code> requires an interactive terminal and the <code>START</code> confirmation.</td></tr>
 <tr><td><code>print_max4.py status | pause | resume | cancel --filename FILE</code></td><td>Use one of the legacy printer controls. Cancellation compares the exact filename before sending the request.</td></tr>
+<tr><td><code>mesh_audit.py STL [--z-list LIST] [--z-min MM] [--z-max MM] [--z-step MM] [--y-band MM] [--json-out PATH]</code></td><td>Inspect a single local mesh with NumPy and Trimesh. See the <a href="#mesh-audit-reference">argument and report reference</a>.</td></tr>
 <tr><td><code>audit_gcode.py RUN_DIR</code></td><td>Read <code>sliced/plate_1.gcode</code> and both Orca CLI logs. Print JSON metrics across all layers. Exit status <code>2</code> means the audit was unavailable.</td></tr>
 <tr><td><code>audit_tree_support.py RUN_DIR --part LABEL --z MM [MM ...]</code></td><td>Check direct backing at the specified layer heights in millimeters. Use the STL basename or exact Orca object label. Exit codes are <code>0</code> for clear, <code>1</code> for findings, and <code>2</code> for unknown.</td></tr>
 <tr><td><code>slice_max4.py MODEL --output-dir DIR --bed-type TYPE [--filament PRESET]</code></td><td>Arrange and slice an STL, STEP, or 3MF locally with the stock 0.4 mm machine and standard process. The filament defaults to <code>Generic PLA @Qidi X-Max 4 0.4 nozzle</code>. This helper needs the unpacked <code>Resources/profiles/Qidi.json</code> bundle.</td></tr>
@@ -743,6 +749,60 @@ PYTHON</code></pre></div>
     'import json, sys; print(json.dumps({"filename": sys.argv[1]}))' "$alpha_remote")"</code></pre></div>
 <h3 id="alpha-print-confirm">6. Confirm the job on the printer</h3>
 <p>Run the <a href="#alpha-print-start">status query</a> again. Confirm that <code>print_stats.filename</code> matches your chosen name and the job enters <code>printing</code>. Watch the first layer at the printer or on the printer camera. If the start times out, check the live job state before sending another start request.</p>
+</section>
+<section aria-labelledby="mesh-audit"><h2 id="mesh-audit">Inspect an STL mesh with mesh_audit.py</h2>
+<p>Use <code>/Users/aaron/Documents/QIDI Max4/tools/mesh_audit.py</code> before slicing to check an exported STL’s size, placement, and cross-section spans. Run it with the workspace’s Python environment, which has NumPy and Trimesh installed. The script inspects the mesh and can save a JSON report.</p>
+<p>Heights and bounds use the mesh’s original XYZ coordinates. Export in millimeters, because the script labels the raw STL numbers as mm and applies no scaling or repositioning. Its help also lists STEP/STP, but the installed environment lacks a STEP loader. Export a millimeter STL from CAD for STEP input. <a href="https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml">STL format reference</a> · <a href="https://trimesh.org/install.html">Trimesh loader and dependency reference</a>.</p>
+<h3 id="mesh-audit-examples">Copy and paste examples</h3>
+<p>Replace the example STL path with yours. Quote the path if it contains spaces. Each invocation takes one mesh.</p>
+<div class="snippet"><div class="snippet-bar"><span>Inspect nine exact heights in one STL</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
+  "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" \
+  '/path/to/demo block.stl' --z-list '5,15,25,35,45,49.4,55,65,75'</code></pre></div>
+<p>When inspecting several STLs, run the zsh example from their folder. A wildcard handed directly to the script can expand to several positional arguments.</p>
+<div class="snippet"><div class="snippet-bar"><span>Inspect every STL in the current folder (zsh)</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>for mesh in ./*.stl(N); do
+  "$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
+    "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" "$mesh" \
+    --z-list '5,15,25,35,45,49.4,55,65,75'
+done</code></pre></div>
+<p>Use a range for evenly spaced samples. Pick a new <code>.json</code> report path separate from the source mesh. The script creates missing parent folders and can overwrite an existing file at the output path, including the input STL.</p>
+<div class="snippet"><div class="snippet-bar"><span>Use a regular range and save the JSON report</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
+  "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" '/path/to/demo block.stl' \
+  --z-min 5 --z-max 75 --z-step 10 --y-band 2 \
+  --json-out '/path/to/reports/demo-block-audit.json'</code></pre></div>
+<h3 id="mesh-audit-output">Verify and read the output</h3>
+<p>Check the <code>File:</code> header, the <code>Bounds XYZ:</code> line, and one summary line per requested Z, including <code>no section</code> when the cut is empty. The following excerpt comes from a synthetic 20 × 12 × 70 mm block.</p>
+<div class="snippet"><div class="snippet-bar"><span>Example output excerpt</span></div><pre tabindex="0"><code>File: demo block.stl | watertight=True | faces=12
+Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
+  Z= 35.00 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | midY(6.0) Xspan=20.0mm
+  Z= 49.40 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1
+  Z= 75.00 mm: no section</code></pre></div>
+<ul>
+<li><strong>Mesh.</strong> <code>File:</code> shows the basename, watertightness, and loaded triangle count. <code>Bounds XYZ:</code> shows size as max minus min on each axis, followed by both absolute XYZ corners.</li>
+<li><strong>Cross-section.</strong> <code>X</code> and <code>Y</code> report each cut’s minimum, maximum, and span. <code>ent</code> counts Trimesh path entities, which can include open paths. One span can cover several separate outlines or holes.</li>
+<li><strong>Mid-Y sample.</strong> <code>midY</code> is halfway between the cut’s Y limits. <code>Xspan</code> here spans only the section vertices within the selected Y band. If no vertices land in the band, the field is omitted, even when a segment crosses it. Use CAD geometry for actual pocket width or wall thickness.</li>
+<li><strong>Missing cut.</strong> Check Z against the reported min and max. A plane outside the mesh gives <code>no section</code>. At an exact end face, try a nearby interior Z to distinguish a boundary case from an empty cut.</li>
+</ul>
+<h3 id="mesh-audit-reference">Command and JSON reference</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Argument</th><th scope="col">Behavior</th></tr></thead><tbody>
+<tr><td><code>mesh_path</code></td><td>One input file. The script expands <code>~</code>, resolves the path, and loads it through Trimesh.</td></tr>
+<tr><td><code>--z-list Z1,Z2,…</code></td><td>Use explicit model-space heights in the supplied order. A supplied list takes priority over the range options. Empty comma-separated entries are skipped. Use finite numbers.</td></tr>
+<tr><td><code>--z-min MM</code>, <code>--z-max MM</code>, <code>--z-step MM</code></td><td>Range defaults are 5, 80, and 10 mm. The script rounds the step count, then rounds each height to three decimals. With these defaults it actually samples 5, 15, …, 85 mm. Use <code>--z-list</code> for an exact upper bound, or choose a positive step that divides the range evenly.</td></tr>
+<tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
+<tr><td><code>--json-out PATH</code></td><td>Also write the full JSON report to a separate file. The terminal prints <code>Wrote JSON report:</code> with the resolved path on success.</td></tr>
+<tr><td><code>-h</code>, <code>--help</code></td><td>Show the available arguments and exit. Pass it in place of the input path.</td></tr>
+</tbody></table></div>
+<p><code>main</code> loads the mesh, calls <code>parse_z_list</code> to choose the heights, and prints the results. It also saves the JSON report when requested. <code>summarize_mesh</code> cuts the triangle mesh with a +Z normal at each requested height. It measures the returned vertices and rounds the XYZ bounds and span values to two decimals. <a href="https://trimesh.org/trimesh.base.html#trimesh.base.Trimesh.section">Trimesh section API</a>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">JSON fields</th><th scope="col">Meaning</th></tr></thead><tbody>
+<tr><td><code>source_file</code></td><td>Resolved absolute path to the input.</td></tr>
+<tr><td><code>watertight</code>, <code>winding_consistent</code>, <code>faces</code>, <code>vertices</code></td><td>Trimesh topology checks and counts for the loaded mesh. A completed report can include a false topology flag or an empty cut. Check the fields themselves when verifying geometry.</td></tr>
+<tr><td><code>bounds_mm.min</code>, <code>bounds_mm.max</code>, <code>bounds_mm.extents_xyz</code></td><td>Three XYZ arrays recording lower corner, upper corner, and size.</td></tr>
+<tr><td><code>z_slices[].z_mm</code>, <code>z_slices[].present</code></td><td>Requested coordinate and whether the cut returned vertices. These two fields are always present for each requested height.</td></tr>
+<tr><td><code>entities</code>, <code>x_min</code>, <code>x_max</code>, <code>x_span</code>, <code>y_min</code>, <code>y_max</code>, <code>y_span</code></td><td>Fields added for a cut with vertices. Bounds and spans describe the full cut.</td></tr>
+<tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
+</tbody></table></div>
+<p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
+<h3 id="mesh-reinforcement-proposal">Proposed reinforcement workflow</h3>
+<p>Keep any geometry editing in a separate <code>mesh_reinforce.py</code> tool. A reproducible job needs the operation, an explicit model-space box or plane, and the dimensions that define the change. Specify whether a box is material to add or a region to edit. For a plane, record its origin, normal, the side affected, and the extent of the operation. Save a new mesh and a report with the exact parameters and input/output hashes. Run the same Z list on both meshes to compare the geometry.</p>
 </section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>
