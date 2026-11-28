@@ -1,0 +1,10 @@
+# Track shared scripts at the top level.
+/*
+!/.gitignore
+!/*.py
+!/*.sh
+!/*.zsh
+!/*.command
+
+# Mesh preparation tied to a specific local model.
+/extract_scar_lower.py
