@@ -100,6 +100,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#mesh-audit-islands-and-holes">Compare islands and holes</a></li>
 <li><a href="#mesh-audit-feature-bounds">Compare island and hole bounds</a></li>
 <li><a href="#mesh-audit-contour-matches">Match islands and holes across STLs</a></li>
+<li><a href="#mesh-audit-moved-contours">Match contours that moved</a></li>
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
@@ -842,7 +843,7 @@ PYTHON</code></pre></div>
 <li><strong>At Z = 2 mm.</strong> The X span grows from 20 to 24 mm and the Y span shrinks from 12 to 11 mm. The revised cut has one extra loop and one extra island because it crosses two separate blocks. The X span includes the gap between them. See the <a href="#mesh-audit-islands-and-holes">island and hole demo</a> for a change that leaves the loop count unchanged.</li>
 <li><strong>At Z = 5 or 7 mm.</strong> At 5 mm, only the revised STL has a section, so its island is listed as added. At 7 mm, both say <code>no section</code>. When either cut is empty, the span and count deltas are unavailable in the terminal and <code>null</code> in JSON.</li>
 </ul>
-<p>The JSON keeps the baseline at the top level. Look under <code>compare</code> for the revised mesh, <code>bounds_delta_mm</code> for XYZ changes, and <code>z_slice_deltas</code> for changes to the X/Y spans and the loop, island, and hole counts at each height. When comparing your own STLs, export both in the same units and coordinate frame so the cuts sample the same part locations.</p>
+<p>The JSON keeps the baseline at the top level. Look under <code>compare</code> for the revised mesh, <code>bounds_delta_mm</code> for XYZ changes, and <code>z_slice_deltas</code> for changes to the X/Y spans and the loop, island, and hole counts at each height. When comparing your own STLs, export both in the same units and coordinate frame so the cuts sample the same part locations. For individual contours, see the <a href="#mesh-audit-contour-matches">overlap demo</a> and <a href="#mesh-audit-moved-contours">moved contour demo</a>.</p>
 <h3 id="mesh-audit-islands-and-holes">Compare islands and holes</h3>
 <p>Paste the whole block into iTerm. It makes a rectangular frame with a through-hole and a second STL with two separate blocks. The example compares both at Z = 2 mm and writes the STLs and <code>comparison.json</code> to a temporary folder.</p>
 <div class="snippet"><div class="snippet-bar"><span>Compare a frame with two separate blocks</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B - &lt;&lt;'PYTHON'
@@ -945,7 +946,7 @@ revised_hole = Manifold.cube((8, 6, 6)).translate((7, 2, -1))
 original_block = Manifold.cube((5, 4, 4)).translate((25, 1, 0))
 revised_block = Manifold.cube((6, 5, 4)).translate((26, 2, 0))
 removed_block = Manifold.cube((4, 4, 4)).translate((36, 1, 0))
-added_block = Manifold.cube((4, 4, 4)).translate((-8, 1, 0))
+added_block = Manifold.cube((3, 4, 4)).translate((-8, 1, 0))
 
 baseline = demo / "baseline.stl"
 revised = demo / "revised.stl"
@@ -965,13 +966,65 @@ PYTHON</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th scope="col">Selected rows at Z = 2 mm</th><th scope="col">Baseline</th><th scope="col">Compared</th><th scope="col">Delta (mm)</th></tr></thead><tbody>
 <tr><th scope="row">Island 2 → 3</th><td><code>X[25.00, 30.00] Y[1.00, 5.00]</code></td><td><code>X[26.00, 32.00] Y[2.00, 7.00]</code></td><td><code>X[+1.00, +2.00] Y[+1.00, +2.00]</code></td></tr>
 <tr><th scope="row">Island 3 removed</th><td><code>X[36.00, 40.00] Y[1.00, 5.00]</code></td><td>none</td><td>—</td></tr>
-<tr><th scope="row">Island 1 added</th><td>none</td><td><code>X[-8.00, -4.00] Y[1.00, 5.00]</code></td><td>—</td></tr>
+<tr><th scope="row">Island 1 added</th><td>none</td><td><code>X[-8.00, -5.00] Y[1.00, 5.00]</code></td><td>—</td></tr>
 <tr><th scope="row">Hole 1 → 1</th><td><code>X[4.00, 10.00] Y[3.00, 9.00]</code></td><td><code>X[7.00, 15.00] Y[2.00, 8.00]</code></td><td><code>X[+3.00, +5.00] Y[-1.00, -1.00]</code></td></tr>
 </tbody></table></div>
 <p><code>Island 2 -&gt; 3</code> links baseline island 2 with compared island 3. The four delta values are compared minus baseline for X minimum, X maximum, Y minimum, and Y maximum. A row marked <code>added</code> or <code>removed</code> shows bounds on the side where the contour exists.</p>
-<p>Matching compares the reported XY rectangles at 0.01 mm precision in a shared coordinate frame. An island can match another island, and a hole can match another hole. Candidate rectangles must overlap in positive area. The tool ranks them by overlap area divided by the area they cover together. It pairs contours when each is the other’s unique best candidate, then repeats with the remaining contours.</p>
-<p>Overlapping alternatives left after matching are <code>unresolved</code>. A contour without a remaining candidate appears as added or removed. A move with no bounding-box overlap therefore appears as a removal and an addition. The tool uses rectangles as a proxy for contour shape. Check the actual geometry when a split, merge, or large move makes the pairing unclear. An empty cut counts as having no contours. If either cut has contours the tool cannot classify, matching is unavailable.</p>
-<p>In JSON, look under <code>compare.z_slice_deltas[].feature_matches</code>. The <code>islands</code> and <code>holes</code> groups have <code>matches</code>, <code>added</code>, <code>removed</code>, <code>unresolved_baseline</code>, and <code>unresolved_compared</code>. The indices start at 1 and refer to each mesh’s bounds list. A match records <code>baseline_index</code>, <code>compared_index</code>, and the four signed <code>bounds_delta_mm</code> values.</p>
+<p>The tool starts with overlapping XY rectangles at 0.01 mm precision in a shared coordinate frame. It compares islands with islands and holes with holes. Candidate rectangles must overlap in positive area. The tool ranks them by the overlap area divided by the area they cover together. It pairs contours when each is the other’s unique best candidate, then repeats with the remaining contours.</p>
+<p>Competing overlap candidates can leave contours <code>unresolved</code>. The <a href="#mesh-audit-moved-contours">shape-matching demo</a> covers contours that remain after the overlap pass. An empty cut counts as having no contours. If either cut has contours the tool cannot classify, matching is unavailable.</p>
+<p>In JSON, look under <code>compare.z_slice_deltas[].feature_matches</code>. The <code>islands</code> and <code>holes</code> groups have <code>matches</code>, <code>added</code>, <code>removed</code>, <code>unresolved_baseline</code>, and <code>unresolved_compared</code>. The indices start at 1 and refer to each mesh’s bounds list. A match records <code>baseline_index</code>, <code>compared_index</code>, the four signed <code>bounds_delta_mm</code> values, and a <code>method</code> of <code>overlap</code> or <code>shape</code>.</p>
+<h3 id="mesh-audit-moved-contours">Match contours that moved without overlap</h3>
+<p>Paste this block into iTerm. It generates two synthetic STLs and compares them at Z = 2 mm. A hole and an L-shaped island move outside their old bounds. Two other islands have identical shapes and sizes, so their new positions leave the pairing uncertain. The command prints the temporary folder holding both STLs and <code>comparison.json</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Match translated contours and flag uncertain pairs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B - &lt;&lt;'PYTHON'
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import mkdtemp
+
+from manifold3d import Manifold
+import trimesh
+
+tools = Path.home() / "Documents" / "QIDI Max4" / "tools"
+demo = Path(mkdtemp(prefix="qidi-moved-contour-demo-", dir="/tmp")).resolve()
+print(f"Demo files: {demo}", flush=True)
+
+frame = Manifold.cube((34, 14, 4))
+hole = Manifold.cube((5, 3, 6))
+angle = Manifold.cube((6, 2, 4)) + Manifold.cube((2, 5, 4))
+square = Manifold.cube((3, 3, 4))
+
+baseline = (
+    frame - hole.translate((4, 4, -1))
+    + angle.translate((40, 1, 0))
+    + square.translate((51, 1, 0))
+    + square.translate((61, 1, 0))
+)
+compared = (
+    frame - hole.translate((17, 5, -1))
+    + angle.translate((72, 8, 0))
+    + square.translate((52, 11, 0))
+    + square.translate((62, 11, 0))
+)
+
+files = (demo / "baseline.stl", demo / "compared.stl")
+for shape, path in zip((baseline, compared), files):
+    mesh = shape.to_mesh()
+    trimesh.Trimesh(vertices=mesh.vert_properties[:, :3], faces=mesh.tri_verts).export(path)
+
+subprocess.run([
+    sys.executable, "-B", tools / "mesh_audit.py", files[0],
+    "--compare", files[1], "--z-list", "2",
+    "--json-out", demo / "comparison.json",
+], check=True)
+PYTHON</code></pre></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">Selected rows at Z = 2 mm</th><th scope="col">Baseline</th><th scope="col">Compared</th><th scope="col">Delta (mm)</th></tr></thead><tbody>
+<tr><th scope="row">Island 2 → 4 (shape)</th><td><code>X[40.00, 46.00] Y[1.00, 6.00]</code></td><td><code>X[72.00, 78.00] Y[8.00, 13.00]</code></td><td><code>X[+32.00, +32.00] Y[+7.00, +7.00]</code></td></tr>
+<tr><th scope="row">Hole 1 → 1 (shape)</th><td><code>X[4.00, 9.00] Y[4.00, 7.00]</code></td><td><code>X[17.00, 22.00] Y[5.00, 8.00]</code></td><td><code>X[+13.00, +13.00] Y[+1.00, +1.00]</code></td></tr>
+<tr><th scope="row">Island 3 unresolved (baseline)</th><td><code>X[51.00, 54.00] Y[1.00, 4.00]</code></td><td>unresolved</td><td>—</td></tr>
+</tbody></table></div>
+<p>The frame still matches by overlap. Look for baseline islands 3 and 4 and compared islands 2 and 3 on separate <code>unresolved</code> rows. Their equal shape scores leave the edge deltas empty. In JSON, the two translated matches have <code>"method": "shape"</code> and those four indices appear in the island group’s <code>unresolved_baseline</code> and <code>unresolved_compared</code> arrays.</p>
+<p>The shape pass checks remaining contours whose XY rectangles have no positive-area overlap. It centers each outline on its XY bounding box and keeps its original orientation. The tolerances are 5% for each XY span and 10% for the enclosed area, calculated from the larger value in each pair. In both directions, the tool compares up to 64 points on one outline with the edges of the other. The distance tolerance is 3% of the larger XY bounding-box diagonal, with a minimum of 0.01 mm.</p>
+<p>The score starts at 1 and falls by the largest fraction of any tolerance used. A pair must score at least 0.25, be the best candidate for both contours, and lead the next remaining alternative on each side by at least 0.10. Weak candidates and close alternatives remain <code>unresolved</code>. The tool leaves distance between the original locations out of the score. A contour with no remaining candidate appears as added or removed.</p>
 <h3 id="mesh-audit-measurements">Measure wall thickness and steps</h3>
 <p>Use <code>--wall-thickness</code> to measure each uninterrupted span of solid material along a line through a mesh. Both measurements require a watertight mesh with consistent outward winding. Use <code>--step</code> to compare the outer surface on the same side of the mesh at two locations. Choose <code>min</code> for the lower coordinate or <code>max</code> for the higher coordinate. The step is signed and equals the second surface coordinate minus the first.</p>
 <p>The axis is the measurement direction. Enter the other two coordinates in XYZ order, in millimeters. For <code>x</code>, enter Y and Z. For <code>y</code>, enter X and Z. For <code>z</code>, enter X and Y. Repeat either flag to sample more locations.</p>
@@ -1015,7 +1068,7 @@ PYTHON</code></pre></div>
 <h3 id="mesh-audit-reference">Command and JSON reference</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Argument</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>mesh_path</code></td><td>Primary input file. Use STL, or STEP/STP with a compatible Trimesh loader. The script expands <code>~</code> and resolves the input path.</td></tr>
-<tr><td><code>--compare PATH</code></td><td>Report XYZ bounds, X/Y spans, and changes to closed-loop, island, and hole counts at the same Z heights. Match contours by overlapping X/Y bounds and show signed bounds deltas, additions, removals, and unresolved contours. The positional input is the baseline. Wall thickness and step probes use that baseline.</td></tr>
+<tr><td><code>--compare PATH</code></td><td>Report XYZ bounds, X/Y spans, and changes to closed-loop, island, and hole counts at the same Z heights. Match contours by overlapping X/Y bounds or by centered shape and size. Show signed bounds deltas, additions, removals, and unresolved contours. The positional input is the baseline. Wall thickness and step probes use that baseline.</td></tr>
 <tr><td><code>--z-list Z1,Z2,…</code></td><td>Use explicit model-space heights in the supplied order. A supplied list takes priority over the range options. Empty comma-separated entries are skipped, and the list must contain at least one height. Every supplied height must be a finite number.</td></tr>
 <tr><td><code>--z-min MM</code>, <code>--z-max MM</code>, <code>--z-step MM</code></td><td>All three values must be finite, with a positive step and a minimum at or below the maximum. Sampling starts at the minimum and stops at the last step at or below the maximum. The defaults of 5, 80, and 10 mm produce 5, 15, …, 75 mm. Include an exact off-step height with <code>--z-list</code>.</td></tr>
 <tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
@@ -1035,13 +1088,13 @@ PYTHON</code></pre></div>
 <tr><td><code>island_bounds_mm</code>, <code>hole_bounds_mm</code></td><td>Lists of <code>x_min</code>, <code>x_max</code>, <code>y_min</code>, and <code>y_max</code> for each island’s outer contour or hole boundary. Coordinates are in millimeters. An empty list means the cut has no contours of that type. <code>null</code> means classification is unavailable. Empty cuts omit these fields.</td></tr>
 <tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
 <tr><td><code>compare</code></td><td>Second mesh summary, XYZ <code>bounds_delta_mm</code> arrays, and <code>z_slice_deltas</code> with <code>x_span_delta_mm</code>, <code>y_span_delta_mm</code>, <code>closed_loops_delta</code>, <code>islands_delta</code>, and <code>holes_delta</code>. Present only with <code>--compare</code>.</td></tr>
-<tr><td><code>compare.z_slice_deltas[].feature_matches</code></td><td><code>islands</code> and <code>holes</code> each record matched pairs and their edge deltas, added and removed indices, and unresolved indices. An unclassifiable cut makes these groups <code>null</code>.</td></tr>
+<tr><td><code>compare.z_slice_deltas[].feature_matches</code></td><td><code>islands</code> and <code>holes</code> each record matched pairs with <code>method</code> and edge deltas, added and removed indices, and unresolved indices. The method is <code>overlap</code> or <code>shape</code>. An unclassifiable cut makes these groups <code>null</code>.</td></tr>
 <tr><td><code>wall_thickness</code></td><td>Optional list of wall probes with the axis, sample coordinates, status (<code>measured</code>, <code>empty</code>, or <code>ambiguous</code>), and solid spans. Each span gives <code>min_mm</code>, <code>max_mm</code>, and <code>thickness_mm</code>.</td></tr>
 <tr><td><code>steps</code></td><td>Optional list of step measurements with the axis, side, both surface probes, and the signed difference <code>delta_mm</code>. A missing or ambiguous surface gives a null difference.</td></tr>
 </tbody></table></div>
 <p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
 <h3 id="mesh-audit-tests">Run the mesh audit tests</h3>
-<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, island and hole counts and bounds, section spans, contour matches and comparison deltas, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for synthetic fixtures. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
+<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, island and hole counts and bounds, section spans, overlap and shape matches, comparison deltas, unresolved candidates, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for synthetic fixtures. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline mesh audit suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_audit)</code></pre></div>
 </section>
