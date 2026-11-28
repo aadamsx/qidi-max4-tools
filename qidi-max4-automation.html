@@ -874,10 +874,76 @@ process_preset = "sliced/profiles/process-review.json"</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Open the rerun’s preview</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>after_target='/path/from/new-Run-folder/auto-AFTER'
 /opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" \
   preview "$after_target" --orca</code></pre></div>
-<p>Use <strong>Preview → Line Type</strong> with <strong>Support</strong> and <strong>Support interface</strong> visible in both views. Compare the same feature from the same viewing angle. Use the same layer height when the orientation matches. Check whether the revised branches can be reached and removed and whether the affected overhang still has enough backing. Compare the two <code>audit.json</code> reports and the effective support settings before choosing the slice.</p>
+<p>Use <strong>Preview → Line Type</strong> with <strong>Support</strong> and <strong>Support interface</strong> visible in both views. Compare the same feature from the same viewing angle. Use the same layer height when the orientation matches. Check whether the revised branches can be reached and removed and whether the affected overhang still has enough backing. Use the <a href="#support-compare-json">JSON comparison command</a> to check which audit results and settings changed.</p>
+<h3 id="support-compare-json">5. Compare the audit and effective settings</h3>
+<p>Paste this in the same iTerm session to use <code>before_tier</code> and <code>after_target</code> from the <a href="#support-compare-previews">preview commands</a>. In a fresh session, replace the example paths in the first three lines. An <code>auto-*</code> folder uses its recorded accepted tier. To inspect an individual attempt, including a rejected one, give its full <code>tier-*</code> path.</p>
+<p>The output names the two selected tiers and lists changed JSON values. Read <code>-</code> as the original, <code>+</code> as the rerun, and <code>(missing)</code> as a key absent from that file. Start with <code>status</code>, <code>max_unsupported_gap_mm</code>, and <code>lost_branch_warnings</code> in the audit. Check the effective settings for the Orca values that changed. Changes under <code>hashes</code> reflect changes to the saved artifact bytes.</p>
+<div class="snippet"><div class="snippet-bar"><span>Compare the two saved runs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B - \
+  "${before_tier:-/path/to/auto-BEFORE/tier-2-organic_on_model}" \
+  "${after_target:-/path/to/auto-AFTER}" &lt;&lt;'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+def read_json(path):
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}.")
+    return value
+
+def tier_dir(raw_path):
+    folder = Path(raw_path).expanduser().resolve()
+    if folder.name.startswith("auto-"):
+        accepted = read_json(folder / "result.json").get("accepted_attempt")
+        if not isinstance(accepted, str) or not accepted.startswith("tier-") or Path(accepted).name != accepted:
+            raise ValueError(f"No accepted tier recorded in {folder}. Use the exact tier-* path.")
+        folder = folder / accepted
+        if folder.resolve() != folder:
+            raise ValueError(f"Recorded tier is redirected: {folder}")
+    if not folder.name.startswith("tier-") or not folder.is_dir():
+        raise ValueError(f"Choose an existing auto-* run or tier-* directory: {folder}")
+    return folder
+
+def fields(values, parent=()):
+    for key, value in values.items():
+        path = (*parent, key)
+        if isinstance(value, dict) and value:
+            yield from fields(value, path)
+        else:
+            yield path, json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+try:
+    before, after = map(tier_dir, sys.argv[1:])
+except (OSError, ValueError) as error:
+    raise SystemExit(error)
+
+print(f"Original: {before}\nRerun:    {after}")
+incomplete = False
+for filename in ("audit.json", "effective-settings.json"):
+    print(f"\n{filename}")
+    try:
+        original = dict(fields(read_json(before / filename)))
+        revised = dict(fields(read_json(after / filename)))
+    except (OSError, ValueError) as error:
+        print(f"Could not compare this file. {error}")
+        incomplete = True
+        continue
+
+    keys = sorted(original.keys() | revised.keys())
+    changed = [key for key in keys if original.get(key) != revised.get(key)]
+    if not changed:
+        print("No value changes.")
+    for key in changed:
+        print(".".join(key))
+        print(f"  - {original.get(key, '(missing)')}")
+        print(f"  + {revised.get(key, '(missing)')}")
+
+raise SystemExit(incomplete)
+PYTHON</code></pre></div>
+<p>If a file is missing, such as when Orca failed before exporting effective settings, the command reports the missing file and compares the other pair.</p>
 </section>
 <section aria-labelledby="files-from-a-run"><h2 id="files-from-a-run">Files from a run</h2>
-<p>Look in <code>print-runs/auto-*/</code> beside the job TOML. Each attempted tier has its own subdirectory. Completed runs record the result at the top level.</p>
+<p>Look in <code>print-runs/auto-*/</code> beside the job TOML. Each attempted tier has its own subdirectory. Completed runs record the result at the top level. <a href="#support-compare-json">Compare the audit and effective settings across two runs</a>.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">File or directory</th><th scope="col">What to look for</th></tr></thead><tbody><tr><td><code>inputs/</code> and <code>job.json</code></td><td>The copied source and machine and filament presets, plus a record of the job invocation.</td></tr>
 <tr><td><code>result.json</code></td><td>Which tier passed, if any.</td></tr>
 <tr><td><code>tier-*/audit.json</code></td><td>Acceptance status, metrics, and hashes for measured attempts, or a reason the attempt failed.</td></tr>
