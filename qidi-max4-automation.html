@@ -93,6 +93,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
+<li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
 <li><a href="#files-from-a-run">Files from a run</a></li>
@@ -350,7 +351,7 @@ qidi tune --help</code></pre></div>
 </section>
 <section aria-labelledby="command-examples"><h2 id="command-examples">Copy and paste command examples</h2>
 <p>Copy one block at a time into iTerm. Use <code>demo-bracket</code> if you create that project with the initializer example, or replace it with your own project folder name. Adjust file paths to match your inputs.</p>
-<p><a href="#qidi-examples">QIDI subcommands</a> · <a href="#standalone-examples">Standalone scripts</a> · <a href="#offline-test-examples">Offline tests</a></p>
+<p><a href="#qidi-examples">QIDI subcommands</a> · <a href="#standalone-examples">Standalone scripts</a> · <a href="#offline-test-examples">Offline tests</a> · <a href="#bridge-tool-examples">Moonraker and Orca Alpha</a></p>
 <h3 id="qidi-examples">QIDI subcommands</h3>
 <p>Set up the <a href="#qidi-cli">iTerm alias</a> first. The <a href="#qidi-command-reference">command reference</a> lists every option.</p>
 <h4 id="example-qidi-status"><code>qidi status</code></h4>
@@ -453,7 +454,7 @@ qidi tune --help</code></pre></div>
   /opt/homebrew/bin/python3 -B -m unittest -v test_qidi)</code></pre></div>
 </section>
 <section aria-labelledby="direct-tools"><h2 id="direct-tools">Standalone tools and integrations</h2>
-<p>Use the <a href="#standalone-examples">copy and paste script examples</a> to get started. The tables below list the full argument forms.</p>
+<p>Use the <a href="#standalone-examples">copy and paste script examples</a> to get started. The tables below list the script arguments. See the <a href="#bridge-tool-examples">bridge tool examples</a> for individual Moonraker and Orca Alpha calls.</p>
 <h3 id="job-utilities">Project setup, slicing, and audits</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>init_grip_project.py [--project NAME] [--source-dir DIR] [--bed-type TYPE] [--mesh PATH] [--printer-json PATH] [--process-json PATH] [--filament-json PATH]</code></td><td>Write a starter TOML and copy the resolved inputs into a new project. The <a href="#initialize-project">initialization walkthrough</a> lists all defaults and missing-input behavior.</td></tr>
@@ -474,45 +475,186 @@ qidi tune --help</code></pre></div>
 <tr><td><code>orca_alpha_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke one tool in the configured <code>orcaslicer_alpha</code> allowlist. Arguments default to <code>{}</code>. Use a JSON arguments file for larger objects.</td></tr>
 <tr><td><code>solidcraft_mcp.py</code></td><td>Launch the installed SolidCraft app if its control port is closed. Connect MCP to <code>127.0.0.1:7878</code> with the local QIDI workspace as the allowed file path. This is the desktop MCP server entry point.</td></tr>
 </tbody></table></div>
-<h3 id="moonraker-tools">QIDI Moonraker tools</h3>
-<p>These 22 tools are enabled in the workspace’s QIDI bridge. A question mark marks an optional JSON field. Pass <code>{}</code> for a tool with no arguments.</p>
-<div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
-<tr><td><code>moonraker_mcp_version</code></td><td><code>{}</code></td><td>Read the bridge version and revision.</td></tr>
-<tr><td><code>moonraker_server_info</code></td><td><code>{}</code></td><td>Read Moonraker version and component status.</td></tr>
-<tr><td><code>moonraker_printer_info</code></td><td><code>{}</code></td><td>Read Klipper state and firmware details.</td></tr>
-<tr><td><code>moonraker_objects_list</code></td><td><code>{}</code></td><td>Discover queryable printer objects.</td></tr>
-<tr><td><code>moonraker_objects_query</code></td><td><code>objects</code></td><td>Read selected printer fields. Map each object to an array of fields or null for all fields.</td></tr>
-<tr><td><code>moonraker_temperature_store</code></td><td><code>include_monitors?</code></td><td>Read cached heater and sensor temperatures.</td></tr>
-<tr><td><code>moonraker_files_list</code></td><td><code>root?</code></td><td>List files under a file-manager root.</td></tr>
-<tr><td><code>moonraker_files_directory</code></td><td><code>path?, extended?</code></td><td>List directory contents and disk usage.</td></tr>
-<tr><td><code>moonraker_files_metadata</code></td><td><code>filename</code></td><td>Read parsed G-code metadata for a file.</td></tr>
-<tr><td><code>moonraker_files_thumbnails</code></td><td><code>filename</code></td><td>List thumbnails embedded in a G-code file.</td></tr>
-<tr><td><code>moonraker_files_upload</code></td><td><code>filename, content, path?, root?, start_print?</code></td><td>Upload file content. For a verified Max4 job, send the actual G-code text with <code>start_print</code> set to <code>false</code> and verify the uploaded file before starting.</td></tr>
-<tr><td><code>moonraker_print_start</code></td><td><code>filename</code></td><td>Start a verified G-code file from the printer’s G-code root.</td></tr>
-<tr><td><code>moonraker_print_pause</code></td><td><code>{}</code></td><td>Pause the current print.</td></tr>
-<tr><td><code>moonraker_print_resume</code></td><td><code>{}</code></td><td>Resume the paused print.</td></tr>
-<tr><td><code>moonraker_print_cancel</code></td><td><code>{}</code></td><td>Cancel the current print. Use <code>qidi cancel --yes --filename FILE</code> for the exact-filename check.</td></tr>
-<tr><td><code>moonraker_webcams_list</code></td><td><code>{}</code></td><td>List configured cameras.</td></tr>
-<tr><td><code>moonraker_webcams_get</code></td><td><code>name</code></td><td>Read a named camera’s configuration.</td></tr>
-<tr><td><code>moonraker_gcode_help</code></td><td><code>{}</code></td><td>List available firmware G-code commands.</td></tr>
-<tr><td><code>moonraker_gcode_store</code></td><td><code>count?</code></td><td>Read recent G-code console output and command history.</td></tr>
-<tr><td><code>moonraker_gcode_script</code></td><td><code>script</code></td><td>Run G-code on the printer. This can change targets or move the machine.</td></tr>
-<tr><td><code>moonraker_emergency_stop</code></td><td><code>{}</code></td><td>Halt the printer and shut down Klipper in an emergency.</td></tr>
-<tr><td><code>moonraker_firmware_restart</code></td><td><code>{}</code></td><td>Restart Klipper and reset the printer controllers.</td></tr>
-</tbody></table></div>
-<h3 id="orca-alpha-tools">Orca Alpha tools</h3>
-<div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
-<tr><td><code>orca_list_profiles</code></td><td><code>search_dir?</code></td><td>List local profiles, printer bundles, and sample models.</td></tr>
-<tr><td><code>orca_slice</code></td><td><code>model, settings?, filament?, slice_plate?, extra_args?, timeout?</code></td><td>Slice locally into a fresh run folder. Use plate 1 for a single plate or 0 for all plates.</td></tr>
-<tr><td><code>orca_analyze_gcode</code></td><td><code>path</code></td><td>Read slicer, time, layer, and filament metadata from a G-code file.</td></tr>
-</tbody></table></div>
-<p>For <code>orca_slice</code>, use <code>machine.json;process.json</code> in <code>settings</code> and a filament JSON path in <code>filament</code>. The <code>timeout</code> is in seconds. The bridge passes <code>extra_args</code> as CLI arguments.</p>
 <h3 id="offline-tests">Offline tests</h3>
 <ul><li><code>test_auto_slice.py</code> covers the audit and support tiers with fixtures and mocked transfers.</li>
 <li><code>test_init_grip_project.py</code> creates temporary project folders for import and isolation checks.</li>
 <li><code>test_qidi.py</code> exercises command parsing, run selection, history, previews, and printer controls with mocked printer and macOS calls.</li></ul>
 <div class="snippet"><div class="snippet-bar"><span>Run the three test suites</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>cd '/Users/aaron/Documents/QIDI Max4/tools'
 /opt/homebrew/bin/python3 -B -m unittest -v test_auto_slice test_init_grip_project test_qidi</code></pre></div>
+</section>
+<section aria-labelledby="bridge-tool-examples"><h2 id="bridge-tool-examples">Moonraker and Orca Alpha tool examples</h2>
+<p>Copy one block at a time into iTerm. The helpers use the <a href="#bridge-utilities">configured MCP bridges</a>. Replace uppercase placeholders with your own filenames, paths, or camera name.</p>
+<p><a href="#moonraker-diagnostics">Moonraker diagnostics</a> · <a href="#moonraker-file-examples">Stored G-code</a> · <a href="#moonraker-control-examples">Upload and printer controls</a> · <a href="#orca-alpha-tools">Orca Alpha</a></p>
+<h3 id="moonraker-tools">QIDI Moonraker tools</h3>
+<p>All 22 calls are available through <code>printer_mcp.py</code>. In the arguments table, <code>?</code> marks an optional field and <code>{}</code> is an empty JSON object. Select a tool name to jump to its example.</p>
+<details><summary>Moonraker JSON arguments</summary>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><a href="#example-moonraker-mcp-version"><code>moonraker_mcp_version</code></a></td><td><code>{}</code></td><td>Read the bridge version and revision.</td></tr>
+<tr><td><a href="#example-moonraker-server-info"><code>moonraker_server_info</code></a></td><td><code>{}</code></td><td>Read Moonraker version and component status.</td></tr>
+<tr><td><a href="#example-moonraker-printer-info"><code>moonraker_printer_info</code></a></td><td><code>{}</code></td><td>Read Klipper state and firmware details.</td></tr>
+<tr><td><a href="#example-moonraker-objects-list"><code>moonraker_objects_list</code></a></td><td><code>{}</code></td><td>Discover queryable printer objects.</td></tr>
+<tr><td><a href="#example-moonraker-objects-query"><code>moonraker_objects_query</code></a></td><td><code>objects</code></td><td>Read selected printer fields. Map each object to an array of fields. Use an empty array for all fields.</td></tr>
+<tr><td><a href="#example-moonraker-temperature-store"><code>moonraker_temperature_store</code></a></td><td><code>include_monitors?</code></td><td>Read cached heater and sensor temperatures.</td></tr>
+<tr><td><a href="#example-moonraker-files-list"><code>moonraker_files_list</code></a></td><td><code>root?</code></td><td>List files under a file-manager root.</td></tr>
+<tr><td><a href="#example-moonraker-files-directory"><code>moonraker_files_directory</code></a></td><td><code>path?, extended?</code></td><td>List directory contents and disk usage.</td></tr>
+<tr><td><a href="#example-moonraker-files-metadata"><code>moonraker_files_metadata</code></a></td><td><code>filename</code></td><td>Read parsed G-code metadata for a file.</td></tr>
+<tr><td><a href="#example-moonraker-files-thumbnails"><code>moonraker_files_thumbnails</code></a></td><td><code>filename</code></td><td>List thumbnails embedded in a G-code file.</td></tr>
+<tr><td><a href="#example-moonraker-files-upload"><code>moonraker_files_upload</code></a></td><td><code>filename, content, path?, root?, start_print?</code></td><td>Upload file content. For a verified Max4 job, send the actual G-code text with <code>start_print</code> set to <code>false</code> and verify the uploaded file before starting.</td></tr>
+<tr><td><a href="#example-moonraker-print-start"><code>moonraker_print_start</code></a></td><td><code>filename</code></td><td>Start a verified G-code file from the printer’s G-code root.</td></tr>
+<tr><td><a href="#example-moonraker-print-pause"><code>moonraker_print_pause</code></a></td><td><code>{}</code></td><td>Pause the current print.</td></tr>
+<tr><td><a href="#example-moonraker-print-resume"><code>moonraker_print_resume</code></a></td><td><code>{}</code></td><td>Resume the paused print.</td></tr>
+<tr><td><a href="#example-moonraker-print-cancel"><code>moonraker_print_cancel</code></a></td><td><code>{}</code></td><td>Cancel the current print. Use <code>qidi cancel --yes --filename FILE</code> for the exact-filename check.</td></tr>
+<tr><td><a href="#example-moonraker-webcams-list"><code>moonraker_webcams_list</code></a></td><td><code>{}</code></td><td>List configured cameras.</td></tr>
+<tr><td><a href="#example-moonraker-webcams-get"><code>moonraker_webcams_get</code></a></td><td><code>name</code></td><td>Read a named camera’s configuration.</td></tr>
+<tr><td><a href="#example-moonraker-gcode-help"><code>moonraker_gcode_help</code></a></td><td><code>{}</code></td><td>List available firmware G-code commands.</td></tr>
+<tr><td><a href="#example-moonraker-gcode-store"><code>moonraker_gcode_store</code></a></td><td><code>count?</code></td><td>Read recent G-code console output and command history.</td></tr>
+<tr><td><a href="#example-moonraker-gcode-script"><code>moonraker_gcode_script</code></a></td><td><code>script</code></td><td>Run G-code on the printer. This can change targets or move the machine.</td></tr>
+<tr><td><a href="#example-moonraker-emergency-stop"><code>moonraker_emergency_stop</code></a></td><td><code>{}</code></td><td>Halt the printer and shut down Klipper in an emergency.</td></tr>
+<tr><td><a href="#example-moonraker-firmware-restart"><code>moonraker_firmware_restart</code></a></td><td><code>{}</code></td><td>Restart Klipper and reset the printer controllers.</td></tr>
+</tbody></table></div>
+</details>
+<h3 id="moonraker-diagnostics">Printer status and diagnostics</h3>
+<h4 id="example-moonraker-mcp-version"><code>moonraker_mcp_version</code></h4>
+<p>Use to identify the installed MCP bridge build when debugging a tool or reporting a bug. The result includes the bridge version and revision.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the bridge version</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_mcp_version '{}'</code></pre></div>
+<h4 id="example-moonraker-server-info"><code>moonraker_server_info</code></h4>
+<p>Use when a printer call fails and you want to check whether Moonraker is running and connected to Klipper. Look at <code>klippy_connected</code>, <code>failed_components</code>, and <code>warnings</code>. <a href="https://moonraker.readthedocs.io/en/latest/external_api/server/#query-server-info">Moonraker server info</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Check Moonraker and its Klipper connection</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_server_info '{}'</code></pre></div>
+<h4 id="example-moonraker-printer-info"><code>moonraker_printer_info</code></h4>
+<p>Use when checking firmware readiness or investigating a shutdown. Klipper reports its software version, current <code>state</code>, and <code>state_message</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read Klipper state and version</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_printer_info '{}'</code></pre></div>
+<h4 id="example-moonraker-objects-list"><code>moonraker_objects_list</code></h4>
+<p>Use before building a custom status query, especially when looking for a sensor or QIDI Box object on this firmware. Copy an exact object name into <code>moonraker_objects_query</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Find available printer objects</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_objects_list '{}'</code></pre></div>
+<h4 id="example-moonraker-objects-query"><code>moonraker_objects_query</code></h4>
+<p>Use to check the current job and verify readiness before sending a print control. This reads the active filename, print state, and actual and target temperatures. Supply <code>[]</code> as the value for an object to read all its fields.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read job state and heater readings</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_objects_query '{
+    "objects": {
+      "webhooks": ["state"],
+      "print_stats": ["state", "filename"],
+      "extruder": ["temperature", "target"],
+      "heater_bed": ["temperature", "target"]
+    }
+  }'</code></pre></div>
+<h4 id="example-moonraker-temperature-store"><code>moonraker_temperature_store</code></h4>
+<p>Use when diagnosing a heat-up or temperature fluctuation over time. This returns cached readings and includes temperature monitors. Use the object query above for the current values. <a href="https://moonraker.readthedocs.io/en/latest/external_api/server/#request-cached-temperature-data">Moonraker temperature cache</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read recent temperature history</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_temperature_store '{"include_monitors": true}'</code></pre></div>
+<h4 id="example-moonraker-webcams-list"><code>moonraker_webcams_list</code></h4>
+<p>Use when setting up a print view or finding which camera Moonraker knows about. Use the exact camera <code>name</code> from the result when requesting its settings.</p>
+<div class="snippet"><div class="snippet-bar"><span>List configured cameras</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_webcams_list '{}'</code></pre></div>
+<h4 id="example-moonraker-webcams-get"><code>moonraker_webcams_get</code></h4>
+<p>Use when you need one camera’s configured stream or snapshot URL. Replace <code>CAMERA_NAME</code> with the name returned by <code>moonraker_webcams_list</code>. <a href="https://moonraker.readthedocs.io/en/latest/external_api/webcams/">Moonraker webcam API</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read one camera’s configuration</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_webcams_get '{"name": "CAMERA_NAME"}'</code></pre></div>
+<h4 id="example-moonraker-gcode-help"><code>moonraker_gcode_help</code></h4>
+<p>Use to discover which G-code commands and documented macros the connected Klipper firmware exposes before choosing a command to send.</p>
+<div class="snippet"><div class="snippet-bar"><span>List the firmware’s G-code help</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_gcode_help '{}'</code></pre></div>
+<h4 id="example-moonraker-gcode-store"><code>moonraker_gcode_store</code></h4>
+<p>Use to review recent console messages after a startup, probing, or command error. This requests the latest 20 cached commands and responses.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the last 20 G-code console entries</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_gcode_store '{"count": 20}'</code></pre></div>
+<h3 id="moonraker-file-examples">Stored G-code</h3>
+<p>These calls inspect files on the printer. For <code>filename</code>, use the path relative to <code>gcodes</code> returned by the file list, including any subfolder. <a href="https://moonraker.readthedocs.io/en/latest/external_api/file_manager/">Moonraker file API</a>.</p>
+<h4 id="example-moonraker-files-list"><code>moonraker_files_list</code></h4>
+<p>Use to locate an uploaded slice by name in the printer’s G-code tree. This lists paths under the G-code root along with file sizes and modification times.</p>
+<div class="snippet"><div class="snippet-bar"><span>List uploaded G-code files</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_files_list '{"root": "gcodes"}'</code></pre></div>
+<h4 id="example-moonraker-files-directory"><code>moonraker_files_directory</code></h4>
+<p>Use to inspect a single folder when the printer has many stored jobs. <code>extended</code> adds available G-code metadata for its files. Set <code>path</code> to <code>gcodes/SUBFOLDER</code> to inspect a subfolder.</p>
+<div class="snippet"><div class="snippet-bar"><span>List the G-code directory with metadata</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_files_directory '{"path": "gcodes", "extended": true}'</code></pre></div>
+<h4 id="example-moonraker-files-metadata"><code>moonraker_files_metadata</code></h4>
+<p>Use to check a stored slice’s estimates before selecting it, such as print time, layer height, and filament usage when available.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read metadata for an uploaded slice</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_files_metadata '{"filename": "ON_PRINTER_FILENAME.gcode"}'</code></pre></div>
+<h4 id="example-moonraker-files-thumbnails"><code>moonraker_files_thumbnails</code></h4>
+<p>Use to find a stored slice’s preview image paths and dimensions, or to diagnose a missing preview. The tool returns thumbnail details for the named G-code.</p>
+<div class="snippet"><div class="snippet-bar"><span>Find the preview thumbnails</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_files_thumbnails '{"filename": "ON_PRINTER_FILENAME.gcode"}'</code></pre></div>
+<h3 id="moonraker-control-examples">Upload and printer controls</h3>
+<p>Check the exact job and live state before controlling a print. If a request times out, check the state again before retrying. Use the <a href="#example-qidi-upload">audited <code>qidi upload</code> workflow</a> for a saved passing slice.</p>
+<h4 id="example-moonraker-files-upload"><code>moonraker_files_upload</code></h4>
+<p>Use to stage reviewed G-code on the printer for later. Replace <code>/path/to/REVIEWED_FILE.gcode</code> with the local path and choose an unused filename on the printer. The JSON file contains the G-code text, so the command also works for payloads too large for an inline argument. <code>start_print: false</code> keeps this step upload-only.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload reviewed G-code for later</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  payload=$(/usr/bin/mktemp -t qidi-upload-args)
+  trap '/bin/rm -f -- "$payload"' EXIT
+  /opt/homebrew/bin/python3 -B - '/path/to/REVIEWED_FILE.gcode' 'ON_PRINTER_FILENAME.gcode' &gt; "$payload" &lt;&lt;'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+json.dump({
+    "filename": sys.argv[2],
+    "content": Path(sys.argv[1]).read_bytes().decode("utf-8"),
+    "root": "gcodes",
+    "start_print": False,
+}, sys.stdout)
+PYTHON
+  /opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+    moonraker_files_upload --arguments-file "$payload"
+)</code></pre></div>
+<p>Before starting, download the exact uploaded file from the printer’s G-code list and compare it with the original. Adjust the download path if needed. A successful <code>cmp</code> returns exit status <code>0</code> with no output.</p>
+<div class="snippet"><div class="snippet-bar"><span>Compare the downloaded file to the reviewed original</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/usr/bin/cmp \
+  '/path/to/REVIEWED_FILE.gcode' \
+  "$HOME/Downloads/ON_PRINTER_FILENAME.gcode"</code></pre></div>
+<h4 id="example-moonraker-print-start"><code>moonraker_print_start</code></h4>
+<p>Use to start the exact file whose uploaded bytes you verified. Confirm that Klipper is ready and the Max4 is idle, that the plate is clear and seated, and that the nozzle, plate, and loaded filament match the slice. This calls the print-start endpoint that prepares the QIDI print cache.</p>
+<div class="snippet"><div class="snippet-bar"><span>Start a verified file on the printer</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_print_start '{"filename": "ON_PRINTER_FILENAME.gcode"}'</code></pre></div>
+<h4 id="example-moonraker-print-pause"><code>moonraker_print_pause</code></h4>
+<p>Use to hold the running print while you inspect a problem or arrange a filament change. Query the state afterward to confirm the job is paused.</p>
+<div class="snippet"><div class="snippet-bar"><span>Pause the active print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_print_pause '{}'</code></pre></div>
+<h4 id="example-moonraker-print-resume"><code>moonraker_print_resume</code></h4>
+<p>Use after resolving the reason for pausing and confirming that the same job is ready to continue. Query the state afterward to confirm printing resumed.</p>
+<div class="snippet"><div class="snippet-bar"><span>Resume the paused print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_print_resume '{}'</code></pre></div>
+<h4 id="example-moonraker-print-cancel"><code>moonraker_print_cancel</code></h4>
+<p>Use when you have decided to end the current job. This raw call cancels whichever job is active at execution time. Use <a href="#example-qidi-cancel"><code>qidi cancel</code></a> when you want the tool to check the exact filename first.</p>
+<div class="snippet"><div class="snippet-bar"><span>Cancel the current print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_print_cancel '{}'</code></pre></div>
+<h4 id="example-moonraker-gcode-script"><code>moonraker_gcode_script</code></h4>
+<p>Use when you need to run a specific supported console command. This example asks Klipper for the toolhead position. Read its console response with <code>moonraker_gcode_store</code>. <a href="https://www.klipper3d.org/G-Codes.html#get_position">Klipper position command</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Request the toolhead position</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_gcode_script '{"script": "GET_POSITION"}'</code></pre></div>
+<h4 id="example-moonraker-emergency-stop"><code>moonraker_emergency_stop</code></h4>
+<p>Use when the machine needs to halt immediately. This puts Klipper in <code>shutdown</code> and interrupts the active job. <a href="https://moonraker.readthedocs.io/en/latest/external_api/printer/#emergency-stop">Moonraker emergency stop</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Halt the printer immediately</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_emergency_stop '{}'</code></pre></div>
+<h4 id="example-moonraker-firmware-restart"><code>moonraker_firmware_restart</code></h4>
+<p>Use to recover from a Klipper shutdown or controller fault after resolving its cause. Run it only when there is no job you need to preserve. It resets Klipper and its connected controllers. Check <code>moonraker_printer_info</code> after reconnecting. <a href="https://moonraker.readthedocs.io/en/latest/external_api/printer/#firmware-restart">Moonraker firmware restart</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Restart Klipper and its controllers</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_firmware_restart '{}'</code></pre></div>
+<h3 id="orca-alpha-tools">Orca Alpha tools</h3>
+<p>These three helpers run locally through <code>orca_alpha_mcp.py</code>. For slicing and analysis, use paths inside the configured workspace or the Alpha output directory.</p>
+<details><summary>Orca Alpha JSON arguments</summary>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><a href="#example-orca-list-profiles"><code>orca_list_profiles</code></a></td><td><code>search_dir?</code></td><td>List local profiles, printer bundles, and sample models.</td></tr>
+<tr><td><a href="#example-orca-slice"><code>orca_slice</code></a></td><td><code>model, settings?, filament?, slice_plate?, extra_args?, timeout?</code></td><td>Slice locally into a fresh run folder. Use plate 1 for a single plate or 0 for all plates.</td></tr>
+<tr><td><a href="#example-orca-analyze-gcode"><code>orca_analyze_gcode</code></a></td><td><code>path</code></td><td>Read estimated time, layer, and filament metadata from local G-code.</td></tr>
+</tbody></table></div>
+</details>
+<h4 id="example-orca-list-profiles"><code>orca_list_profiles</code></h4>
+<p>Use to find local profile bundles, preset files, and models available to the bridge. Supply <code>search_dir</code> to scan an additional folder.</p>
+<div class="snippet"><div class="snippet-bar"><span>Discover profiles and model files</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/orca_alpha_mcp.py" \
+  orca_list_profiles '{}'</code></pre></div>
+<h4 id="example-orca-slice"><code>orca_slice</code></h4>
+<p>Use to try the separate Orca Alpha build on a saved, configured 3MF before reviewing the resulting G-code. This slices plate 1 to a new local run folder and returns <code>gcode_paths</code>. Replace the example model path with the path to your plate relative to the workspace. For explicit presets, set <code>settings</code> to <code>machine.json;process.json</code> and <code>filament</code> to the filament JSON path. Use <code>slice_plate: 0</code> for all plates. <code>timeout</code> is in seconds and <code>extra_args</code> takes Orca CLI flags.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice plate 1 locally with Orca Alpha</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/orca_alpha_mcp.py" \
+  orca_slice '{"model": "projects/demo-bracket/ARRANGED_PLATE.3mf", "slice_plate": 1}'</code></pre></div>
+<h4 id="example-orca-analyze-gcode"><code>orca_analyze_gcode</code></h4>
+<p>Use to compare print-time and filament estimates or confirm the layer count and height from a saved slice’s metadata. Replace the example path with a path from <code>gcode_paths</code> returned by <code>orca_slice</code>. You can also point to an existing Orca <code>.gcode</code> or <code>.gcode.3mf</code> in the allowed folders.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read metadata from a local G-code file</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/orca_alpha_mcp.py" \
+  orca_analyze_gcode '{"path": "RUN_FOLDER/plate_1.gcode"}'</code></pre></div>
 </section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>
