@@ -817,6 +817,7 @@ Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
 </section>
 <section aria-labelledby="mesh-reinforce"><h2 id="mesh-reinforce">Reinforce an STL in named regions</h2>
 <p><code>mesh_reinforce.py</code> merges separately modeled STL additions into a source STL and writes a JSON record. Use the workspace’s <code>modeling-venv</code>, which includes NumPy, Trimesh, and Manifold3D. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_reinforce.py">Reinforcement tool source</a>.</p>
+<p>To generate the sample files and compare both meshes in one step, use the <a href="#mesh-reinforce-demo">complete reinforcement demo</a>.</p>
 <h3 id="mesh-reinforce-recipe">Define the source, additions, and boxes</h3>
 <p>Export all STLs in the same model-space XYZ coordinates in millimeters. Give each <code>[[regions]]</code> entry a unique name, an axis-aligned box with three coordinates at each corner, and an <code>addition</code> STL. The box sets the allowed envelope. The addition STL supplies the geometry.</p>
 <p>For this block example, <code>base-block.stl</code> runs from <code>[0, 0, 0]</code> to <code>[20, 12, 4]</code>. Export <code>top-pad.stl</code> from <code>[5, 3, 3]</code> to <code>[9, 9, 6]</code> and <code>side-pad.stl</code> from <code>[19, 3, 1]</code> to <code>[23, 9, 3]</code>. Save the following as <code>reinforcement.toml</code> alongside the three STLs. Relative paths are resolved from the recipe’s folder.</p>
@@ -841,6 +842,80 @@ addition = "side-pad.stl"</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Apply the reinforcement recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
   "$HOME/Documents/QIDI Max4/tools/mesh_reinforce.py" '/path/to/reinforcement.toml'</code></pre></div>
 <p>Open the JSON report to check the recipe and mesh hashes, software versions, coordinates, and measured volumes. The block example adds 48 mm³ from the top pad and 36 mm³ from the side pad, for 1044 mm³ total. Compare the source and output with <a href="#mesh-audit"><code>mesh_audit.py</code></a> at the same Z heights.</p>
+<h3 id="mesh-reinforce-demo">Run the complete reinforcement demo</h3>
+<p>Paste the whole block into iTerm. It generates the three sample STLs in a fresh temporary folder, writes the example TOML, and runs the reinforcement. It then uses <code>mesh_audit.py</code> to compare the meshes at the same two heights. The first output line gives the location of the meshes, recipe, and JSON reports.</p>
+<p>Look for an XYZ size of 20 × 12 × 4 mm before and 23 × 12 × 6 mm after. At Z = 2 mm, the side pad increases the X span from 20 to 23 mm. At Z = 5 mm, the original has no section and the new top pad measures 4 × 6 mm.</p>
+<div class="snippet"><div class="snippet-bar"><span>Generate, reinforce, and compare the sample STLs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B - &lt;&lt;'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import mkdtemp
+
+import trimesh
+
+tools = Path.home() / "Documents" / "QIDI Max4" / "tools"
+demo = Path(mkdtemp(prefix="qidi-reinforce-demo-", dir="/tmp")).resolve()
+print(f"Demo files: {demo}", flush=True)
+
+parts = (
+    ("base-block.stl", (0, 0, 0), (20, 12, 4)),
+    ("top-pad.stl", (5, 3, 3), (9, 9, 6)),
+    ("side-pad.stl", (19, 3, 1), (23, 9, 3)),
+)
+for filename, low, high in parts:
+    size = [b - a for a, b in zip(low, high)]
+    center = [(a + b) / 2 for a, b in zip(low, high)]
+    part = trimesh.creation.box(extents=size)
+    part.apply_translation(center)
+    part.export(demo / filename)
+
+recipe = demo / "reinforcement.toml"
+recipe.write_text("""source = "base-block.stl"
+output = "reinforced-block.stl"
+report = "reinforcement.json"
+
+[[regions]]
+name = "top-pad"
+min_xyz = [4, 2, 2]
+max_xyz = [10, 10, 7]
+addition = "top-pad.stl"
+
+[[regions]]
+name = "side-pad"
+min_xyz = [18, 2, 0]
+max_xyz = [24, 10, 4]
+addition = "side-pad.stl"
+""", encoding="utf-8")
+subprocess.run([sys.executable, "-B", tools / "mesh_reinforce.py", recipe], check=True)
+
+reports = []
+for label, filename in (("before", "base-block.stl"), ("after", "reinforced-block.stl")):
+    report_path = demo / f"{label}-audit.json"
+    subprocess.run(
+        [sys.executable, "-B", tools / "mesh_audit.py", demo / filename,
+         "--z-list", "2,5", "--json-out", report_path],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    reports.append(json.loads(report_path.read_text(encoding="utf-8")))
+
+def dimensions(values):
+    return " × ".join(f"{value:g}" for value in values)
+
+def section_span(section):
+    if section["present"]:
+        return dimensions((section["x_span"], section["y_span"])) + " mm"
+    return "no section"
+
+before, after = reports
+before_xyz = dimensions(before["bounds_mm"]["extents_xyz"])
+after_xyz = dimensions(after["bounds_mm"]["extents_xyz"])
+print("\nBefore → after")
+print(f"XYZ size: {before_xyz} mm → {after_xyz} mm")
+for original, revised in zip(before["z_slices"], after["z_slices"], strict=True):
+    print(f"Z={original['z_mm']:g} mm, X × Y: {section_span(original)} → {section_span(revised)}")
+PYTHON</code></pre></div>
 <h3 id="mesh-reinforce-tests">Run the reinforcement tests</h3>
 <p>The tests generate synthetic STLs in a temporary directory and exercise the recipe, geometry checks, and output files. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_reinforce.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline reinforcement suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
