@@ -102,6 +102,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#mesh-audit-contour-matches">Match islands and holes across STLs</a></li>
 <li><a href="#mesh-audit-moved-contours">Match contours that moved</a></li>
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
+<li><a href="#mesh-hole-fill">Scan hole bands and export candidate plugs</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
 <li><a href="#mesh-tools-iterm">Run the mesh tools in iTerm</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
@@ -326,6 +327,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>init_grip_project.py</code></td><td>Creates a project folder, copies a mesh and flattened presets, and writes the job TOML.</td></tr>
 <tr><td><code>auto_slice.py</code></td><td>Main local runner. Loads the job TOML, slices one plate with auto-arrange off, and tries the support tiers until one passes. Separate printer actions are available in the installed runner.</td></tr>
 <tr><td><a href="#mesh-audit"><code>mesh_audit.py</code></a></td><td>Inspect STL bounds, topology, and cross-sections. <a href="#mesh-audit-compare">Compare two meshes</a> or <a href="#mesh-audit-measurements">measure wall thickness and steps</a>.</td></tr>
+<tr><td><a href="#mesh-hole-fill"><code>mesh_hole_fill.py</code></a></td><td>Track cross-section holes across Z samples and export candidate box plugs and a starter reinforcement recipe.</td></tr>
 <tr><td><a href="#mesh-reinforce"><code>mesh_reinforce.py</code></a></td><td>Merge explicit STL additions within named TOML boxes and record the result in JSON.</td></tr>
 <tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
 <tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
@@ -338,6 +340,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>test_qidi.py</code></td><td>Offline tests for CLI parsing, job selection, history, previews, and mocked printer controls.</td></tr>
 <tr><td><code>test_auto_slice.py</code></td><td>Offline tests with synthetic G-code and mocked slicing and printer calls.</td></tr>
 <tr><td><a href="#mesh-audit-tests"><code>test_mesh_audit.py</code></a></td><td>Offline mesh audit tests with a synthetic STL and temporary reports.</td></tr>
+<tr><td><a href="#mesh-hole-fill-tests"><code>test_mesh_hole_fill.py</code></a></td><td>Offline tests for hole-band tracking and candidate export with synthetic geometry.</td></tr>
 <tr><td><a href="#mesh-reinforce-tests"><code>test_mesh_reinforce.py</code></a></td><td>Offline reinforcement tests with synthetic STL fixtures.</td></tr>
 <tr><td><code>test_init_grip_project.py</code></td><td>Offline tests for input discovery, overrides, recipe creation, and project isolation.</td></tr></tbody></table></div>
 <p>The active bridge registrations are read from <code>/Users/aaron/.codex/config.toml</code>. The reference copies are <code>/Users/aaron/Documents/QIDI Max4/config/codex-mcp.toml</code>, <code>orca-alpha-mcp.toml</code>, and <code>grok-qidi-mcp.toml</code> in that same config directory.</p>
@@ -425,6 +428,8 @@ qidi tune --help</code></pre></div>
   --config "$HOME/Documents/QIDI Max4/projects/demo-bracket/max4-auto-slice.toml"</code></pre></div>
 <h4 id="example-mesh-audit"><code>mesh_audit.py</code></h4>
 <p>Use to check dimensions, inspect cross-sections at known heights, compare a revised mesh with a baseline, or measure wall thickness and steps along a model axis. See the <a href="#mesh-audit">mesh audit examples and full reference</a>.</p>
+<h4 id="example-mesh-hole-fill"><code>mesh_hole_fill.py</code></h4>
+<p>Use to find which Z samples contain the same enclosed cross-section hole or prepare a candidate box plug for review. Follow the <a href="#mesh-hole-fill">synthetic frame example</a>.</p>
 <h4 id="example-mesh-reinforce"><code>mesh_reinforce.py</code></h4>
 <p>Use to apply pre-modeled STL additions within named boxes and save the result with a JSON report. See the <a href="#mesh-reinforce">reinforcement recipe and command</a>.</p>
 <h4 id="example-audit-gcode"><code>audit_gcode.py</code></h4>
@@ -486,6 +491,7 @@ qidi tune --help</code></pre></div>
 <tr><td><code>print_max4.py --config TOML [--slice-only | --start] [FILE ...]</code></td><td>Prepare one plate from one or more STLs, one Orca project 3MF, or one reviewed G-code file. Explicit files replace the TOML source list. The default uploads and verifies. <code>--slice-only</code> keeps model inputs local. <code>--start</code> requires an interactive terminal and the <code>START</code> confirmation.</td></tr>
 <tr><td><code>print_max4.py status | pause | resume | cancel --filename FILE</code></td><td>Use one of the legacy printer controls. Cancellation compares the exact filename before sending the request.</td></tr>
 <tr><td><code>mesh_audit.py STL [--compare PATH] [--z-list LIST] [--z-min MM] [--z-max MM] [--z-step MM] [--y-band MM] [--wall-thickness AXIS U V] [--step AXIS SIDE U1 V1 U2 V2] [--json-out PATH]</code></td><td>Inspect a local mesh or compare two meshes with NumPy and Trimesh. See the <a href="#mesh-audit-reference">argument and report reference</a>.</td></tr>
+<tr><td><code>mesh_hole_fill.py MESH [--z-list LIST | --z-min MM --z-max MM --z-step MM] [--hole N] [--emit-dir DIR]</code></td><td>Scan for recurring holes. Supply a new output directory to export candidates. See the <a href="#mesh-hole-fill-options">scan and export options</a>.</td></tr>
 <tr><td><code>mesh_reinforce.py RECIPE.toml</code></td><td>Apply ordered STL unions within the recipe’s <a href="#mesh-reinforce">named bounds</a>.</td></tr>
 <tr><td><code>audit_gcode.py RUN_DIR</code></td><td>Read <code>sliced/plate_1.gcode</code> and both Orca CLI logs. Print JSON metrics across all layers. Exit status <code>2</code> means the audit was unavailable.</td></tr>
 <tr><td><code>audit_tree_support.py RUN_DIR --part LABEL --z MM [MM ...]</code></td><td>Check direct backing at the specified layer heights in millimeters. Use the STL basename or exact Orca object label. Exit codes are <code>0</code> for clear, <code>1</code> for findings, and <code>2</code> for unknown.</td></tr>
@@ -1100,6 +1106,55 @@ PYTHON</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline mesh audit suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_audit)</code></pre></div>
 </section>
+<section aria-labelledby="mesh-hole-fill"><h2 id="mesh-hole-fill">Scan hole bands and export candidate plugs</h2>
+<p><code>mesh_hole_fill.py</code> uses the <a href="#mesh-audit-islands-and-holes">mesh audit’s cross-section classification</a> to follow enclosed holes through a series of XY cuts. Start with a read-only scan in <a href="#mesh-tool-dependencies"><code>modeling-venv</code></a>. Check the numbered bands and use <code>--emit-dir</code> when you want candidate STL boxes and a reinforcement recipe.</p>
+<h3>Scan a synthetic frame</h3>
+<p>Paste this block into iTerm to make a 20 × 12 × 8 mm frame with a rectangular through-hole, then scan it at 1 mm intervals. Keep the same shell session for the remaining commands.</p>
+<div class="snippet"><div class="snippet-bar"><span>Create and scan a synthetic frame</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi_mesh_tools="$HOME/Documents/QIDI Max4/tools"
+qidi_mesh_python="$qidi_mesh_tools/modeling-venv/bin/python"
+qidi_hole_demo=$(mktemp -d /tmp/qidi-hole-demo.XXXXXXXX)
+"$qidi_mesh_python" -B - "$qidi_hole_demo/frame.stl" &lt;&lt;'PYTHON' &amp;&amp; \
+  "$qidi_mesh_python" -B "$qidi_mesh_tools/mesh_hole_fill.py" \
+    "$qidi_hole_demo/frame.stl" --z-min 1 --z-max 7 --z-step 1
+import sys
+
+import trimesh
+from manifold3d import Manifold
+
+frame = Manifold.cube((20, 12, 8))
+opening = Manifold.cube((4, 4, 10)).translate((8, 4, -1))
+mesh = (frame - opening).to_mesh()
+trimesh.Trimesh(vertices=mesh.vert_properties[:, :3], faces=mesh.tri_verts).export(sys.argv[1])
+print(f"Wrote synthetic frame to {sys.argv[1]}")
+PYTHON</code></pre></div>
+<p>Expect one band with X from 8 to 12 mm, Y from 4 to 8 mm, and seven hits at Z from 1 through 7 mm. The tool reports both the observed heights and estimated Z bounds. When there is a neighboring sample outside the band, its midpoint with the nearest hit supplies the estimated edge. The estimate stays inside the scan range and mesh bounds. Here the band reaches both limits of the scan window.</p>
+<p>The scan links neighboring cuts one-to-one when hole rectangles overlap with positive area or their centers lie within <code>--xy-tol</code>. Missing holes, unavailable classification, and unresolved matches interrupt a band. The XY rectangle encloses the observed hole at every hit. A finer spacing can help distinguish holes that begin or end between samples.</p>
+<h3>Export and review a candidate</h3>
+<div class="snippet"><div class="snippet-bar"><span>Export band 1 into a new folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$qidi_mesh_python" -B "$qidi_mesh_tools/mesh_hole_fill.py" \
+  "$qidi_hole_demo/frame.stl" --z-min 1 --z-max 7 --z-step 1 \
+  --hole 1 --pad-xy 0.5 --pad-z 0.5 --emit-dir "$qidi_hole_demo/candidates" &amp;&amp; \
+  cat "$qidi_hole_demo/candidates/candidate-reinforcement.toml"</code></pre></div>
+<p>The folder contains <code>plug-1.stl</code> and <code>candidate-reinforcement.toml</code>. This synthetic frame produces a padded region from <code>[7.5, 3.5, 0.5]</code> to <code>[12.5, 8.5, 7.5]</code> mm. The plug is inset inside that region. The recipe records the source and gives each candidate its own region name.</p>
+<p>Review the recipe and the plug against the source mesh in the same coordinate frame before applying it. A candidate box approximates the observed hole and can extend into nearby solid or open space. Run a reviewed recipe with <a href="#mesh-reinforce-command"><code>mesh_reinforce.py</code></a>. Its checks cover region bounds, positive overlap, and whether the union adds solid volume.</p>
+<div class="snippet"><div class="snippet-bar"><span>Verify the union on the synthetic frame</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$qidi_mesh_python" -B "$qidi_mesh_tools/mesh_reinforce.py" \
+  "$qidi_hole_demo/candidates/candidate-reinforcement.toml" &amp;&amp; \
+  "$qidi_mesh_python" -B "$qidi_mesh_tools/mesh_audit.py" \
+    "$qidi_hole_demo/frame.stl" \
+    --compare "$qidi_hole_demo/candidates/reinforced-out.stl" --z-list 4</code></pre></div>
+<p>At Z = 4 mm, the comparison should show the hole count dropping from one to zero in the synthetic frame. The candidate recipe writes <code>reinforced-out.stl</code> and <code>reinforced-report.json</code> beside the plugs.</p>
+<h3 id="mesh-hole-fill-options">Scan and export options</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Option</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><code>--z-min</code>, <code>--z-max</code>, <code>--z-step</code>, <code>--z-list</code></td><td>Choose a range in mm, defaulting to 0 through 100 in steps of 1. Use <code>--z-list</code> for explicit comma-separated heights.</td></tr>
+<tr><td><code>--xy-tol</code>, <code>--min-hits</code></td><td>Set the maximum XY center distance in mm for matching without positive rectangle overlap and the minimum number of sampled cuts per band. Defaults are 0.5 mm and 2 hits.</td></tr>
+<tr><td><code>--hole N</code></td><td>Select a numbered band from a scan with the same options. Repeat the flag to select multiple bands.</td></tr>
+<tr><td><code>--pad-xy</code>, <code>--pad-z</code></td><td>Expand each side of the XY rectangle and both ends of the estimated Z interval in mm. Defaults are 1 mm and 0.5 mm.</td></tr>
+<tr><td><code>--float32-margin</code> or <code>--margin</code></td><td>Inset each face of the plug from the padded region by this many mm. The default is 0.01 mm. Choose an inset that leaves positive dimensions.</td></tr>
+<tr><td><code>--emit-dir</code>, <code>--source-for-toml</code></td><td>Pick a new folder for the candidates. The recipe uses the scanned source STL by default. To scan another supported format, supply a watertight STL of the same model in the same coordinate frame for the recipe.</td></tr>
+</tbody></table></div>
+<h3 id="mesh-hole-fill-tests">Run the hole-band tests</h3>
+<div class="snippet"><div class="snippet-bar"><span>Run the offline hole-band suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python -B -m unittest -v test_mesh_hole_fill)</code></pre></div>
+</section>
 <section aria-labelledby="mesh-reinforce"><h2 id="mesh-reinforce">Reinforce an STL in named regions</h2>
 <p><code>mesh_reinforce.py</code> merges separately modeled STL additions into a source STL and writes a JSON record. Use the workspace’s <a href="#mesh-tool-dependencies"><code>modeling-venv</code></a>, which includes the Manifold3D boolean engine. See the <a href="#mesh-tools-iterm">iTerm notes</a> before rerunning with the same recipe. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_reinforce.py">Reinforcement tool source</a>.</p>
 <p>To generate the sample files and compare both meshes in one step, use the <a href="#mesh-reinforce-demo">complete reinforcement demo</a>.</p>
@@ -1208,7 +1263,7 @@ PYTHON</code></pre></div>
 </section>
 <section aria-labelledby="mesh-tools-iterm"><h2 id="mesh-tools-iterm">Practical notes for running the mesh tools in iTerm</h2>
 <ul>
-<li><strong>Use the modeling environment.</strong> Run either script with <code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B</code>, followed by the script path and its arguments. If you created a separate <code>.venv</code>, use its Python executable and check the <a href="#mesh-tool-dependencies">installed packages</a>.</li>
+<li><strong>Use the modeling environment.</strong> Run the mesh tools with <code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B</code>, followed by the script path and its arguments. If you created a separate <code>.venv</code>, use its Python executable and check the <a href="#mesh-tool-dependencies">installed packages</a>.</li>
 <li><strong>Move ambiguous probes slightly.</strong> <code>PROBE_TOLERANCE_MM</code> and <code>SECTION_TOLERANCE_MM</code> are both <code>1e-8</code> mm. A probe that grazes an edge or runs along a face can return <code>ambiguous</code>. Move its fixed coordinates slightly into the intended region and rerun. Touching or crossing section contours can make island and hole counts and bounds unavailable, which appears as <code>null</code> in JSON. Try a nearby interior Z height to see whether the ambiguity is specific to that cut.</li>
 <li><strong>Choose fresh output paths.</strong> The audit’s <code>write_report</code> creates its JSON with mode <code>x</code>. Reinforcement’s <code>write_outputs</code> creates the STL and JSON with mode <code>xb</code>. Both refuse existing destinations. Pick a new <code>--json-out</code> path for each audit or new <code>output</code> and <code>report</code> paths in the TOML for each reinforcement run.</li>
 </ul>
@@ -1462,9 +1517,9 @@ support_object_xy_distance
 <li><strong>Expected material differs from the loaded spool.</strong> Check the filament preset in the TOML and the slicer’s effective material in <code>effective-settings.json</code>. The audit evaluates toolpaths using the saved settings.</li></ul>
 </section>
 <section aria-labelledby="mesh-tool-dependencies"><h2 id="mesh-tool-dependencies">Appendix · Mesh tool dependencies</h2>
-<p>This appendix covers <code>mesh_audit.py</code>, <code>mesh_reinforce.py</code>, and their synthetic demos and offline tests. The scripts share a Python environment. Reinforcement uses the standard-library <code>tomllib</code> module, available from Python 3.11. The versions below were verified on Homebrew Python 3.14.6. They require Python 3.12 or later, and NetworkX 3.7 excludes Python 3.14.1.</p>
+<p>This appendix covers <code>mesh_audit.py</code>, <code>mesh_hole_fill.py</code>, <code>mesh_reinforce.py</code>, and their synthetic demos and offline tests. The hole-band tool uses the audit’s dependencies for scanning and Trimesh to export box STLs. The synthetic frame and sample union use Manifold3D. Reinforcement uses the standard-library <code>tomllib</code> module, available from Python 3.11. The versions below were verified on Homebrew Python 3.14.6. They require Python 3.12 or later, and NetworkX 3.7 excludes Python 3.14.1.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Package</th><th scope="col">Verified version</th><th scope="col">Used for</th></tr></thead><tbody>
-<tr><td><code>numpy</code></td><td>2.5.4</td><td>Geometry and numeric operations in both tools.</td></tr>
+<tr><td><code>numpy</code></td><td>2.5.4</td><td>Geometry and numeric operations in the mesh tools.</td></tr>
 <tr><td><code>trimesh</code></td><td>5.1.1</td><td>STL loading, cross-sections, mesh validation, and export in the tools and demos.</td></tr>
 <tr><td><code>scipy</code></td><td>1.18.1</td><td>Trimesh’s spatial indexing for section paths and connectivity checks for reinforcement.</td></tr>
 <tr><td><code>networkx</code></td><td>3.7</td><td>Trimesh’s section graphs and closed-loop traversal.</td></tr>
