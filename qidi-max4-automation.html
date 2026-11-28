@@ -94,6 +94,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#command-examples">Command examples</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
+<li><a href="#orca-alpha-to-print">Orca Alpha to print</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
 <li><a href="#files-from-a-run">Files from a run</a></li>
@@ -483,7 +484,7 @@ qidi tune --help</code></pre></div>
 /opt/homebrew/bin/python3 -B -m unittest -v test_auto_slice test_init_grip_project test_qidi</code></pre></div>
 </section>
 <section aria-labelledby="bridge-tool-examples"><h2 id="bridge-tool-examples">Moonraker and Orca Alpha tool examples</h2>
-<p>Copy one block at a time into iTerm. The helpers use the <a href="#bridge-utilities">configured MCP bridges</a>. Replace uppercase placeholders with your own filenames, paths, or camera name.</p>
+<p>Copy one block at a time into iTerm. The helpers use the <a href="#bridge-utilities">configured MCP bridges</a>. Replace uppercase placeholders with your own filenames, paths, or camera name. See <a href="#orca-alpha-to-print">the full Alpha-to-print walkthrough</a> for the complete sequence.</p>
 <p><a href="#moonraker-diagnostics">Moonraker diagnostics</a> · <a href="#moonraker-file-examples">Stored G-code</a> · <a href="#moonraker-control-examples">Upload and printer controls</a> · <a href="#orca-alpha-tools">Orca Alpha</a></p>
 <h3 id="moonraker-tools">QIDI Moonraker tools</h3>
 <p>All 22 calls are available through <code>printer_mcp.py</code>. In the arguments table, <code>?</code> marks an optional field and <code>{}</code> is an empty JSON object. Select a tool name to jump to its example.</p>
@@ -656,6 +657,91 @@ PYTHON
 <div class="snippet"><div class="snippet-bar"><span>Read metadata from a local G-code file</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/orca_alpha_mcp.py" \
   orca_analyze_gcode '{"path": "RUN_FOLDER/plate_1.gcode"}'</code></pre></div>
 </section>
+<section aria-labelledby="orca-alpha-to-print"><h2 id="orca-alpha-to-print">From Orca Alpha to print with Moonraker</h2>
+<p>Save an Orca project 3MF in Alpha with one arranged plate and the Max4 machine, nozzle, build surface, process, and filament settings you intend to use. Use the configured <code>orcaslicer_alpha</code> and <code>qidi_max4</code> bridges. Copy the blocks in order into the same iTerm session so the selected file and printer filename carry through each step.</p>
+<p>The Alpha slice uses the settings saved in the 3MF. For a TOML recipe that uses <code>process-structural.json</code>, see <a href="#structural-process-support">how the automatic support tiers apply</a>.</p>
+<h3 id="alpha-print-slice">1. Slice plate 1 in Orca Alpha</h3>
+<p>Replace the example model path with the path to your saved 3MF relative to the configured QIDI workspace. Look for a successful slice and the full <code>plate_1.gcode</code> path in <code>gcode_paths</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice the prepared plate locally</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi_tools="$HOME/Documents/QIDI Max4/tools"
+/opt/homebrew/bin/python3 -B "$qidi_tools/orca_alpha_mcp.py" \
+  orca_slice '{"model":"projects/demo-bracket/ARRANGED_PLATE.3mf","slice_plate":1}'</code></pre></div>
+<h3 id="alpha-print-review">2. Review the exact G-code</h3>
+<p>Set <code>alpha_gcode</code> to that full path. Pick an unused <code>.gcode</code> filename for <code>alpha_remote</code> in the printer’s G-code root. Check the Alpha estimate for print time, layers, and filament.</p>
+<div class="snippet"><div class="snippet-bar"><span>Select the local file and read its estimates</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>alpha_gcode='/path/from/gcode_paths/plate_1.gcode'
+alpha_remote='demo-bracket-alpha-01.gcode'
+/opt/homebrew/bin/python3 -B "$qidi_tools/orca_alpha_mcp.py" \
+  orca_analyze_gcode "$(/opt/homebrew/bin/python3 -B -c \
+    'import json, sys; print(json.dumps({"path": sys.argv[1]}))' "$alpha_gcode")"</code></pre></div>
+<p>Open that <code>.gcode</code> in OrcaSlicer’s Preview. Inspect the part placement, first layer, overhangs, and support contacts, including whether you can reach supports inside the part. Keep using the file you reviewed in the remaining steps. <a href="https://www.orcaslicer.com/wiki/releases/release_2_5_0_alpha">Orca Alpha G-code preview</a>.</p>
+<h3 id="alpha-print-upload">3. Stage the file on the Max4</h3>
+<p>This sends the reviewed file’s UTF-8 G-code in a temporary arguments file to avoid shell argument-size limits. <code>start_print: false</code> stores the file for later. Continue after a successful response.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload the reviewed slice without starting</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  payload=$(/usr/bin/mktemp -t qidi-alpha-upload)
+  trap '/bin/rm -f -- "$payload"' EXIT
+  /opt/homebrew/bin/python3 -B - "$alpha_gcode" "$alpha_remote" &gt; "$payload" &lt;&lt;'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+json.dump({
+    "filename": sys.argv[2],
+    "content": Path(sys.argv[1]).read_bytes().decode("utf-8"),
+    "root": "gcodes",
+    "start_print": False,
+}, sys.stdout)
+PYTHON
+  /opt/homebrew/bin/python3 -B "$qidi_tools/printer_mcp.py" \
+    moonraker_files_upload --arguments-file "$payload"
+)</code></pre></div>
+<h3 id="alpha-print-verify">4. Verify the stored file</h3>
+<p>Fetch the exact printer filename from the configured Moonraker URL. The script compares SHA-256 digests of the downloaded bytes and the local file. Continue only when it prints <code>Verified</code> for the selected filename. If readback needs a signed-in session, download the file from the printer’s G-code list and use the <a href="#example-moonraker-files-upload">file comparison example</a>. <a href="https://moonraker.readthedocs.io/en/latest/external_api/file_manager/#file-download">Moonraker file download</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read back and verify the uploaded bytes</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B - "$alpha_gcode" "$alpha_remote" &lt;&lt;'PYTHON'
+from hashlib import file_digest
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+from urllib.parse import quote
+
+source, filename = Path(sys.argv[1]), sys.argv[2]
+config_path = Path.home() / ".codex/config.toml"
+config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+base = config["mcp_servers"]["qidi_max4"]["env"]["MOONRAKER_URL"].rstrip("/")
+url = f"{base}/server/files/gcodes/{quote(filename, safe='')}"
+
+with source.open("rb") as local:
+    local_sha = file_digest(local, "sha256").hexdigest()
+with subprocess.Popen(
+    ["/usr/bin/curl", "--disable", "--noproxy", "*", "--fail", "--silent",
+     "--show-error", "--connect-timeout", "3", "--max-time", "180", url],
+    stdout=subprocess.PIPE,
+) as download:
+    remote_sha = file_digest(download.stdout, "sha256").hexdigest()
+    if download.wait() != 0:
+        raise SystemExit("Moonraker readback failed.")
+
+if remote_sha != local_sha:
+    raise SystemExit("The stored G-code differs from the reviewed file.")
+print(f"Verified gcodes/{filename} (SHA-256 {local_sha})")
+PYTHON</code></pre></div>
+<h3 id="alpha-print-start">5. Check readiness and start</h3>
+<p>Use the status query before starting. Look for <code>webhooks.state</code> of <code>ready</code>, <code>print_stats.state</code> of <code>standby</code>, <code>complete</code>, or <code>cancelled</code>, and <code>virtual_sdcard.is_active</code> of <code>false</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read Klipper readiness and job state</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$qidi_tools/printer_mcp.py" \
+  moonraker_objects_query '{
+    "objects":{
+      "webhooks":["state"],
+      "print_stats":["state","filename"],
+      "virtual_sdcard":["is_active","progress"]
+    }
+  }'</code></pre></div>
+<p>Once the Max4 is idle, check that the plate is clear and seated and the installed nozzle, build surface, and loaded filament match the slice. Confirm the intended QIDI Box slot or external feed. Then start the same verified filename through Moonraker’s print-start endpoint, which prepares the QIDI print cache.</p>
+<div class="snippet"><div class="snippet-bar"><span>Start the verified file</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$qidi_tools/printer_mcp.py" \
+  moonraker_print_start "$(/opt/homebrew/bin/python3 -B -c \
+    'import json, sys; print(json.dumps({"filename": sys.argv[1]}))' "$alpha_remote")"</code></pre></div>
+<h3 id="alpha-print-confirm">6. Confirm the job on the printer</h3>
+<p>Run the <a href="#alpha-print-start">status query</a> again. Confirm that <code>print_stats.filename</code> matches your chosen name and the job enters <code>printing</code>. Watch the first layer at the printer or on the printer camera. If the start times out, check the live job state before sending another start request.</p>
+</section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>
 <p>For a new project and its first print, see <a href="#project-initializer">From model to print</a>.</p>
@@ -679,6 +765,10 @@ bed_type = &quot;Textured PEI Plate&quot;</code></pre></div>
 <tr><td>1</td><td><code>organic_stiff</code></td><td>Organic tree supports with thicker branches and extra walls.</td></tr>
 <tr><td>2</td><td><code>organic_on_model</code></td><td>Organic tree supports may start on the model.</td></tr>
 <tr><td>3</td><td><code>normal_snug</code></td><td>Snug normal supports may start on the model.</td></tr></tbody></table></div>
+<h3 id="structural-process-support">Automatic support tiers with process-structural.json</h3>
+<p>When the job TOML points <code>process_preset</code> to <code>process-structural.json</code>, <code>auto_slice.py</code> uses that flattened preset as the base. Each attempt writes its merged settings to <code>candidate-process.json</code>. Its support overrides take precedence over matching keys in the base file. The runner tries <code>tier-2-organic_on_model</code> only if tiers 0 and 1 both fail to pass.</p>
+<p>Tier 2 enables automatic organic trees that may start on the model. It sets two tree-support walls, 4 mm branch diameter, a 60° branch angle, and 0.2 mm bottom Z clearance. In the merged preset, top Z clearance and support-interface settings come from the base process.</p>
+<p>Check <code>accepted_attempt</code> in <code>result.json</code> to see which tier passed, then open that tier’s <code>effective-settings.json</code> and <code>sliced/preview.3mf</code>. The audit checks overhang backing and lost-branch warnings. Clean removal also depends on contact, clearance, and whether you can reach the support inside the printed part.</p>
 <p>Both gate limits must pass. The longest measured unsupported overhang-wall gap must be <strong>15.0 mm or less</strong>, and the logs must contain <strong>at most three</strong> <code>Potentially lost branch!</code> messages.</p>
 <ul><li><code>max_unsupported_gap_mm</code> credits nearby extrusion from the layer below, support at the top clearance, and earlier same-layer extrusion with backing of its own.</li>
 <li><code>max_direct_gap_mm</code> measures the longest gap before accounting for backed adjacent beads.</li>
