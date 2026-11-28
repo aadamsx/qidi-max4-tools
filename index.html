@@ -751,8 +751,8 @@ PYTHON</code></pre></div>
 <p>Run the <a href="#alpha-print-start">status query</a> again. Confirm that <code>print_stats.filename</code> matches your chosen name and the job enters <code>printing</code>. Watch the first layer at the printer or on the printer camera. If the start times out, check the live job state before sending another start request.</p>
 </section>
 <section aria-labelledby="mesh-audit"><h2 id="mesh-audit">Inspect an STL mesh with mesh_audit.py</h2>
-<p>Use <code>/Users/aaron/Documents/QIDI Max4/tools/mesh_audit.py</code> before slicing to check an exported STL’s size, placement, and cross-section spans. Run it with the workspace’s Python environment, which has NumPy and Trimesh installed. The script inspects the mesh and can save a JSON report.</p>
-<p>Heights and bounds use the mesh’s original XYZ coordinates. Export in millimeters, because the script labels the raw STL numbers as mm and applies no scaling or repositioning. Its help also lists STEP/STP, but the installed environment lacks a STEP loader. Export a millimeter STL from CAD for STEP input. <a href="https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml">STL format reference</a> · <a href="https://trimesh.org/install.html">Trimesh loader and dependency reference</a>.</p>
+<p>Use <code>/Users/aaron/Documents/QIDI Max4/tools/mesh_audit.py</code> before slicing to check an exported STL’s size, placement, and cross-section spans. Run it with the workspace’s Python environment, which has NumPy and Trimesh installed. The script inspects the mesh and can save a JSON report. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_audit.py">Mesh audit source</a>.</p>
+<p>Heights and bounds use the mesh’s original XYZ coordinates. Export in millimeters, because the script labels the raw STL numbers as mm and applies no scaling or repositioning. STEP/STP requires a STEP loader in the Trimesh environment. If the loader is unavailable, the command prompts you to export a millimeter STL from CAD. <a href="https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml">STL format reference</a> · <a href="https://trimesh.org/install.html">Trimesh loader and dependency reference</a>.</p>
 <h3 id="mesh-audit-examples">Copy and paste examples</h3>
 <p>Replace the example STL path with yours. Quote the path if it contains spaces. Each invocation takes one mesh.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect nine exact heights in one STL</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
@@ -764,7 +764,7 @@ PYTHON</code></pre></div>
     "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" "$mesh" \
     --z-list '5,15,25,35,45,47.5,55,65,75'
 done</code></pre></div>
-<p>Use a range for evenly spaced samples. Pick a new <code>.json</code> report path separate from the source mesh. The script creates missing parent folders and can overwrite an existing file at the output path, including the input STL.</p>
+<p>Use a range for evenly spaced samples. Pick a new <code>.json</code> report path separate from the source mesh. The script creates missing parent folders. If the destination is already a file or symlink, the command reports the collision and leaves it intact.</p>
 <div class="snippet"><div class="snippet-bar"><span>Use a regular range and save the JSON report</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
   "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" '/path/to/demo block.stl' \
   --z-min 5 --z-max 75 --z-step 10 --y-band 2 \
@@ -784,14 +784,14 @@ Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
 </ul>
 <h3 id="mesh-audit-reference">Command and JSON reference</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Argument</th><th scope="col">Behavior</th></tr></thead><tbody>
-<tr><td><code>mesh_path</code></td><td>One input file. The script expands <code>~</code>, resolves the path, and loads it through Trimesh.</td></tr>
-<tr><td><code>--z-list Z1,Z2,…</code></td><td>Use explicit model-space heights in the supplied order. A supplied list takes priority over the range options. Empty comma-separated entries are skipped. Use finite numbers.</td></tr>
-<tr><td><code>--z-min MM</code>, <code>--z-max MM</code>, <code>--z-step MM</code></td><td>Range defaults are 5, 80, and 10 mm. The script rounds the step count, then rounds each height to three decimals. With these defaults it actually samples 5, 15, …, 85 mm. Use <code>--z-list</code> for an exact upper bound, or choose a positive step that divides the range evenly.</td></tr>
+<tr><td><code>mesh_path</code></td><td>One input file. Use STL, or STEP/STP with a compatible Trimesh loader. The script expands <code>~</code> and resolves the input path.</td></tr>
+<tr><td><code>--z-list Z1,Z2,…</code></td><td>Use explicit model-space heights in the supplied order. A supplied list takes priority over the range options. Empty comma-separated entries are skipped, and the list must contain at least one height. Every supplied height must be a finite number.</td></tr>
+<tr><td><code>--z-min MM</code>, <code>--z-max MM</code>, <code>--z-step MM</code></td><td>All three values must be finite, with a positive step and a minimum at or below the maximum. Sampling starts at the minimum and stops at the last step at or below the maximum. The defaults of 5, 80, and 10 mm produce 5, 15, …, 75 mm. Include an exact off-step height with <code>--z-list</code>.</td></tr>
 <tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
-<tr><td><code>--json-out PATH</code></td><td>Also write the full JSON report to a separate file. The terminal prints <code>Wrote JSON report:</code> with the resolved path on success.</td></tr>
+<tr><td><code>--json-out PATH</code></td><td>Create a new file for the full JSON report. Existing destinations are refused. The terminal prints <code>Wrote JSON report:</code> with the report path on success.</td></tr>
 <tr><td><code>-h</code>, <code>--help</code></td><td>Show the available arguments and exit. Pass it in place of the input path.</td></tr>
 </tbody></table></div>
-<p><code>main</code> loads the mesh, calls <code>parse_z_list</code> to choose the heights, and prints the results. It also saves the JSON report when requested. <code>summarize_mesh</code> cuts the triangle mesh with a +Z normal at each requested height. It measures the returned vertices and rounds the XYZ bounds and span values to two decimals. <a href="https://trimesh.org/trimesh.base.html#trimesh.base.Trimesh.section">Trimesh section API</a>.</p>
+<p><code>main</code> validates the heights with <code>parse_z_list</code>, loads the mesh, and prints the results. When requested, <code>write_report</code> saves the JSON to a new file and removes incomplete output if writing fails. <code>summarize_mesh</code> cuts the triangle mesh with a +Z normal at each requested height. It measures the returned vertices and rounds the XYZ bounds and span values to two decimals. <a href="https://trimesh.org/trimesh.base.html#trimesh.base.Trimesh.section">Trimesh section API</a>.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">JSON fields</th><th scope="col">Meaning</th></tr></thead><tbody>
 <tr><td><code>source_file</code></td><td>Resolved absolute path to the input.</td></tr>
 <tr><td><code>watertight</code>, <code>winding_consistent</code>, <code>faces</code>, <code>vertices</code></td><td>Trimesh topology checks and counts for the loaded mesh. A completed report can include a false topology flag or an empty cut. Check the fields themselves when verifying geometry.</td></tr>
