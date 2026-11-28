@@ -103,12 +103,14 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#mesh-audit-moved-contours">Match contours that moved</a></li>
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
+<li><a href="#mesh-tools-iterm">Run the mesh tools in iTerm</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
 <li><a href="#tier-2-preview">Check tier 2 in Orca</a></li>
 <li><a href="#support-rerun-compare">Fix and compare supports</a></li>
 <li><a href="#files-from-a-run">Files from a run</a></li>
 <li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#mesh-tool-dependencies">Mesh tool dependencies</a></li>
 <li><a href="#more-local-documentation">More local documentation</a></li></ul></nav>
 <main id="main">
 <section aria-labelledby="project-initializer"><h2 id="project-initializer">From model to print</h2>
@@ -766,7 +768,7 @@ PYTHON</code></pre></div>
 <p>Run the <a href="#alpha-print-start">status query</a> again. Confirm that <code>print_stats.filename</code> matches your chosen name and the job enters <code>printing</code>. Watch the first layer at the printer or on the printer camera. If the start times out, check the live job state before sending another start request.</p>
 </section>
 <section aria-labelledby="mesh-audit"><h2 id="mesh-audit">Inspect an STL mesh with mesh_audit.py</h2>
-<p>Use <code>/Users/aaron/Documents/QIDI Max4/tools/mesh_audit.py</code> before slicing to check an exported STL’s size, placement, and cross-section spans. Run it with the workspace’s Python environment, which has NumPy and Trimesh installed. The script inspects the mesh and can save a JSON report. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_audit.py">Mesh audit source</a>.</p>
+<p>Use <code>/Users/aaron/Documents/QIDI Max4/tools/mesh_audit.py</code> before slicing to check an exported STL’s size, placement, and cross-section spans. The script inspects the mesh and can save a JSON report. See the <a href="#mesh-tools-iterm">iTerm notes</a> and <a href="#mesh-tool-dependencies">dependency appendix</a> for the Python environment. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_audit.py">Mesh audit source</a>.</p>
 <p>Heights and bounds use the mesh’s original XYZ coordinates. Export in millimeters, because the script labels the raw STL numbers as mm and applies no scaling or repositioning. STEP/STP requires a STEP loader in the Trimesh environment. If the loader is unavailable, the command prompts you to export a millimeter STL from CAD. <a href="https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml">STL format reference</a> · <a href="https://trimesh.org/install.html">Trimesh loader and dependency reference</a>.</p>
 <h3 id="mesh-audit-examples">Copy and paste examples</h3>
 <p>Replace the example STL path with yours and quote it if it contains spaces. Use <code>--compare</code> to add a second mesh. See <a href="#mesh-audit-compare">the comparison demo</a>.</p>
@@ -1094,12 +1096,12 @@ PYTHON</code></pre></div>
 </tbody></table></div>
 <p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
 <h3 id="mesh-audit-tests">Run the mesh audit tests</h3>
-<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, island and hole counts and bounds, section spans, overlap and shape matches, comparison deltas, unresolved candidates, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for synthetic fixtures. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
+<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, island and hole counts and bounds, section spans, overlap and shape matches, comparison deltas, unresolved candidates, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with <a href="#mesh-tool-dependencies"><code>modeling-venv</code></a>, including Manifold3D for synthetic fixtures. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline mesh audit suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_audit)</code></pre></div>
 </section>
 <section aria-labelledby="mesh-reinforce"><h2 id="mesh-reinforce">Reinforce an STL in named regions</h2>
-<p><code>mesh_reinforce.py</code> merges separately modeled STL additions into a source STL and writes a JSON record. Use the workspace’s <code>modeling-venv</code>, which includes NumPy, Trimesh, and Manifold3D. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_reinforce.py">Reinforcement tool source</a>.</p>
+<p><code>mesh_reinforce.py</code> merges separately modeled STL additions into a source STL and writes a JSON record. Use the workspace’s <a href="#mesh-tool-dependencies"><code>modeling-venv</code></a>, which includes the Manifold3D boolean engine. See the <a href="#mesh-tools-iterm">iTerm notes</a> before rerunning with the same recipe. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_reinforce.py">Reinforcement tool source</a>.</p>
 <p>To generate the sample files and compare both meshes in one step, use the <a href="#mesh-reinforce-demo">complete reinforcement demo</a>.</p>
 <h3 id="mesh-reinforce-recipe">Define the source, additions, and boxes</h3>
 <p>Export all STLs in the same model-space XYZ coordinates in millimeters. Give each <code>[[regions]]</code> entry a unique name, an axis-aligned box with three coordinates at each corner, and an <code>addition</code> STL. The box sets the allowed envelope. The addition STL supplies the geometry.</p>
@@ -1203,6 +1205,13 @@ PYTHON</code></pre></div>
 <p>The tests generate synthetic STLs in a temporary directory and exercise the recipe, geometry checks, and output files. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_reinforce.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline reinforcement suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_reinforce)</code></pre></div>
+</section>
+<section aria-labelledby="mesh-tools-iterm"><h2 id="mesh-tools-iterm">Practical notes for running the mesh tools in iTerm</h2>
+<ul>
+<li><strong>Use the modeling environment.</strong> Run either script with <code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B</code>, followed by the script path and its arguments. If you created a separate <code>.venv</code>, use its Python executable and check the <a href="#mesh-tool-dependencies">installed packages</a>.</li>
+<li><strong>Move ambiguous probes slightly.</strong> <code>PROBE_TOLERANCE_MM</code> and <code>SECTION_TOLERANCE_MM</code> are both <code>1e-8</code> mm. A probe that grazes an edge or runs along a face can return <code>ambiguous</code>. Move its fixed coordinates slightly into the intended region and rerun. Touching or crossing section contours can make island and hole counts and bounds unavailable, which appears as <code>null</code> in JSON. Try a nearby interior Z height to see whether the ambiguity is specific to that cut.</li>
+<li><strong>Choose fresh output paths.</strong> The audit’s <code>write_report</code> creates its JSON with mode <code>x</code>. Reinforcement’s <code>write_outputs</code> creates the STL and JSON with mode <code>xb</code>. Both refuse existing destinations. Pick a new <code>--json-out</code> path for each audit or new <code>output</code> and <code>report</code> paths in the TOML for each reinforcement run.</li>
+</ul>
 </section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>
@@ -1451,6 +1460,44 @@ support_object_xy_distance
 <li><strong>OrcaSlicer exits with status <code>206</code>.</strong> In a single-STL job with <code>--arrange 0</code>, this usually points to raw STL coordinates outside the Max4’s <code>0..390 × 0..390 mm</code> printable bed. Center the mesh on the plate with <code>Z_min = 0</code>, then save the positioned model and slice again. <a href="https://github.com/OrcaSlicer/OrcaSlicer/blob/v2.5.2/src/OrcaSlicer.cpp#L6099-L6113">OrcaSlicer print-volume check</a>.</li>
 <li><strong>An accepted run was edited afterward.</strong> The runner checks that the G-code, logs, and settings still match the recorded hashes when it reopens an accepted attempt for upload.</li>
 <li><strong>Expected material differs from the loaded spool.</strong> Check the filament preset in the TOML and the slicer’s effective material in <code>effective-settings.json</code>. The audit evaluates toolpaths using the saved settings.</li></ul>
+</section>
+<section aria-labelledby="mesh-tool-dependencies"><h2 id="mesh-tool-dependencies">Appendix · Mesh tool dependencies</h2>
+<p>This appendix covers <code>mesh_audit.py</code>, <code>mesh_reinforce.py</code>, and their synthetic demos and offline tests. The scripts share a Python environment. Reinforcement uses the standard-library <code>tomllib</code> module, available from Python 3.11. The versions below were verified on Homebrew Python 3.14.6. They require Python 3.12 or later, and NetworkX 3.7 excludes Python 3.14.1.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Package</th><th scope="col">Verified version</th><th scope="col">Used for</th></tr></thead><tbody>
+<tr><td><code>numpy</code></td><td>2.5.4</td><td>Geometry and numeric operations in both tools.</td></tr>
+<tr><td><code>trimesh</code></td><td>5.1.1</td><td>STL loading, cross-sections, mesh validation, and export in the tools and demos.</td></tr>
+<tr><td><code>scipy</code></td><td>1.18.1</td><td>Trimesh’s spatial indexing for section paths and connectivity checks for reinforcement.</td></tr>
+<tr><td><code>networkx</code></td><td>3.7</td><td>Trimesh’s section graphs and closed-loop traversal.</td></tr>
+<tr><td><code>manifold3d</code></td><td>3.5.4</td><td>Reinforcement booleans and synthetic fixtures that build solids with holes or combine solids. The audit CLI can inspect standard STLs without this boolean engine.</td></tr>
+</tbody></table></div>
+<p>To set up a fresh environment on this Mac, use the commands below. If the environment already exists, use the dependency check to see its versions.</p>
+<div class="snippet"><div class="snippet-bar"><span>Create a fresh mesh tools environment</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi_tools="$HOME/Documents/QIDI Max4/tools"
+mesh_venv="$qidi_tools/modeling-venv"
+if [ -e "$mesh_venv" ] || [ -L "$mesh_venv" ]; then
+  printf 'Existing environment at %s\n' "$mesh_venv"
+else
+  /opt/homebrew/bin/python3 -m venv "$mesh_venv" &amp;&amp;
+    "$mesh_venv/bin/python" -m pip install \
+      numpy==2.5.4 trimesh==5.1.1 scipy==1.18.1 networkx==3.7 manifold3d==3.5.4
+fi</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Check the current environment</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B - &lt;&lt;'PYTHON'
+from importlib.metadata import version
+import sys
+
+import trimesh
+
+print(sys.executable)
+print(sys.version.split()[0])
+for name in ("numpy", "trimesh", "scipy", "networkx", "manifold3d"):
+    print(f"{name} {version(name)}")
+print("Manifold boolean engine:", "manifold" in trimesh.boolean.engines_available)
+print("STEP formats:", sorted({"step", "stp"} &amp; trimesh.available_formats()))
+PYTHON</code></pre></div>
+<h3>Optional formats and decoding</h3>
+<ul>
+<li><strong>STEP/STP.</strong> Trimesh 5.1.1 uses the optional <code>cascadio</code> loader for direct STEP audit. This environment reports an empty <code>STEP formats</code> list. Export a millimeter STL when the loader is unavailable. Reinforcement recipes take STL inputs. <a href="https://trimesh.org/trimesh.exchange.cascade.html">Trimesh STEP loader reference</a>.</li>
+<li><strong>STL text encoding.</strong> Trimesh can use <code>charset-normalizer</code> as a fallback when it cannot decode a text STL as UTF-8. Binary and UTF-8 STL files, including the examples here, run without that fallback. <a href="https://trimesh.org/install.html">Trimesh dependency reference</a>.</li>
+</ul>
 </section>
 <section aria-labelledby="more-local-documentation"><h2 id="more-local-documentation">More local documentation</h2>
 <ul><li><code>/Users/aaron/Documents/QIDI Max4/docs/print-max4-cli.md</code> covers the Python runners and job configuration.</li>
