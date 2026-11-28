@@ -97,6 +97,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#orca-alpha-to-print">Orca Alpha to print</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
+<li><a href="#tier-2-preview">Check tier 2 in Orca</a></li>
 <li><a href="#files-from-a-run">Files from a run</a></li>
 <li><a href="#troubleshooting">Troubleshooting</a></li>
 <li><a href="#more-local-documentation">More local documentation</a></li></ul></nav>
@@ -765,10 +766,7 @@ bed_type = &quot;Textured PEI Plate&quot;</code></pre></div>
 <tr><td>1</td><td><code>organic_stiff</code></td><td>Organic tree supports with thicker branches and extra walls.</td></tr>
 <tr><td>2</td><td><code>organic_on_model</code></td><td>Organic tree supports may start on the model.</td></tr>
 <tr><td>3</td><td><code>normal_snug</code></td><td>Snug normal supports may start on the model.</td></tr></tbody></table></div>
-<h3 id="structural-process-support">Automatic support tiers with process-structural.json</h3>
-<p>When the job TOML points <code>process_preset</code> to <code>process-structural.json</code>, <code>auto_slice.py</code> uses that flattened preset as the base. Each attempt writes its merged settings to <code>candidate-process.json</code>. Its support overrides take precedence over matching keys in the base file. The runner tries <code>tier-2-organic_on_model</code> only if tiers 0 and 1 both fail to pass.</p>
-<p>Tier 2 enables automatic organic trees that may start on the model. It sets two tree-support walls, 4 mm branch diameter, a 60° branch angle, and 0.2 mm bottom Z clearance. In the merged preset, top Z clearance and support-interface settings come from the base process.</p>
-<p>Check <code>accepted_attempt</code> in <code>result.json</code> to see which tier passed, then open that tier’s <code>effective-settings.json</code> and <code>sliced/preview.3mf</code>. The audit checks overhang backing and lost-branch warnings. Clean removal also depends on contact, clearance, and whether you can reach the support inside the printed part.</p>
+<p>For a specific run, use the <a href="#tier-2-preview">tier 2 check and Orca preview commands</a>.</p>
 <p>Both gate limits must pass. The longest measured unsupported overhang-wall gap must be <strong>15.0 mm or less</strong>, and the logs must contain <strong>at most three</strong> <code>Potentially lost branch!</code> messages.</p>
 <ul><li><code>max_unsupported_gap_mm</code> credits nearby extrusion from the layer below, support at the top clearance, and earlier same-layer extrusion with backing of its own.</li>
 <li><code>max_direct_gap_mm</code> measures the longest gap before accounting for backed adjacent beads.</li>
@@ -777,6 +775,62 @@ bed_type = &quot;Textured PEI Plate&quot;</code></pre></div>
 <p>To see the read-only auditor’s arguments, run this help command.</p>
 <div class="snippet"><div class="snippet-bar"><span>iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 &#x27;/Users/aaron/Documents/QIDI Max4/tools/audit_gcode.py&#x27; --help</code></pre></div>
 <p>Pass the new attempt directory to the auditor. It reads <code>sliced/plate_1.gcode</code> and the two Orca log files from that directory. A legacy folder containing only <code>slice.log</code> has a different layout.</p>
+</section>
+<section aria-labelledby="tier-2-preview"><h2 id="tier-2-preview">Check tier 2 and review internal supports</h2>
+<p>Use the <strong>Run folder</strong> path printed by the slice you want to review. Paste both blocks into the same iTerm session.</p>
+<h3 id="tier-2-check">1. Check the selected run</h3>
+<p>Set <code>auto_run</code> to the full <code>auto-*</code> folder containing <code>result.json</code>, under the project’s <code>print-runs/</code> directory. The command reads that file and the recorded tier 2 audit.</p>
+<div class="snippet"><div class="snippet-bar"><span>Check whether tier 2 passed</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>auto_run='/path/from/Run-folder/auto-RUN_ID'
+qidi_tier2_dir=$(
+  /opt/homebrew/bin/python3 -B - "$auto_run" &lt;&lt;'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+run = Path(sys.argv[1]).expanduser().resolve()
+tier = run / "tier-2-organic_on_model"
+audit_path = tier / "audit.json"
+try:
+    result = json.loads((run / "result.json").read_text(encoding="utf-8"))
+    accepted = result["accepted_attempt"]
+    audit = json.loads(audit_path.read_text(encoding="utf-8")) if audit_path.is_file() else {}
+    status = audit.get("status", "no audit recorded")
+except FileNotFoundError:
+    raise SystemExit(f"Missing run records in {run}. Choose a completed auto-* run.")
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    raise SystemExit(f"Could not read the run records: {error}")
+
+print(f"Accepted tier: {accepted or 'none'}\nTier 2 audit: {status}", file=sys.stderr)
+if status == "failed" and audit.get("error"):
+    print(audit["error"], file=sys.stderr)
+if accepted != tier.name or status != "accepted":
+    raise SystemExit(1)
+preview = tier / "sliced/preview.3mf"
+if not preview.is_file() or preview.resolve() != preview:
+    raise SystemExit("Tier 2 passed, but its saved preview is missing or redirected.")
+print(tier)
+PYTHON
+) &amp;&amp; printf 'Preview: %s/sliced/preview.3mf\n' "$qidi_tier2_dir"</code></pre></div>
+<p>Look for <code>Accepted tier: tier-2-organic_on_model</code> and <code>Tier 2 audit: accepted</code>, followed by the preview path. An earlier passing tier usually leaves <code>no audit recorded</code> for tier 2. <code>rejected</code> means the audit missed the gate. <code>failed</code> means the runner could not finish verifying that attempt.</p>
+<h3 id="tier-2-open">2. Open the accepted preview in Orca</h3>
+<p>After the check prints the preview path, paste this block. It passes that tier directory directly to <code>qidi preview --orca</code>, which opens the corresponding <code>sliced/preview.3mf</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Open the exact tier 2 preview</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>if [ -n "${qidi_tier2_dir:-}" ]; then
+  /opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" \
+    preview "$qidi_tier2_dir" --orca
+else
+  printf '%s\n' 'Check a run with an accepted tier 2 first.' &gt;&amp;2
+fi</code></pre></div>
+<p>If the 3MF opens in Prepare, open <code>sliced/plate_1.gcode</code> from the same tier in OrcaSlicer to see the saved toolpaths. <a href="https://github.com/OrcaSlicer/OrcaSlicer/wiki/import_export#import-sliced">OrcaSlicer G-code import</a>.</p>
+<h3 id="internal-support-review">3. Inspect the path out of the part</h3>
+<ol>
+<li><strong>Trace the branches.</strong> In <strong>Preview</strong>, choose <strong>Line Type</strong> and show <strong>Support</strong> and <strong>Support interface</strong>. Move the vertical layer slider from the branch roots through each contact and up to the final layers. Hide any walls blocking your view while you trace the branches, then show them again to judge access. <a href="https://github.com/OrcaSlicer/OrcaSlicer/wiki/keyboard_shortcuts#preview">OrcaSlicer Preview controls</a>.</li>
+<li><strong>Look for tight contact.</strong> Check the dense interface below an overhang and where a branch lands on the model. Look up <code>support_top_z_distance</code>, <code>support_bottom_z_distance</code>, and <code>support_object_xy_distance</code> in that tier’s <code>effective-settings.json</code> for the nominal gaps. A broad interface or contact against both sides of a slot can make removal harder. <a href="https://www.orcaslicer.com/wiki/print_settings/support/support_settings_advanced">OrcaSlicer support clearances</a>.</li>
+<li><strong>Find an exit with the final walls visible.</strong> Rotate toward each opening. Check that a tool can reach the branch and that the whole branch or the pieces you can separate can fit through the narrowest point. Watch for sealed pockets, branches caught behind lips, and interface patches wider than their opening.</li>
+</ol>
+<p>The audit measures overhang backing and lost-branch warnings. Preview exposes likely traps and tight clearances. A representative print with the same material and settings confirms actual release.</p>
+<h3 id="structural-process-support">Automatic support tiers with process-structural.json</h3>
+<p>If the job TOML’s <code>process_preset</code> selects <code>process-structural.json</code> and tiers 0 and 1 fail to pass, <code>auto_slice.py</code> overlays <code>tier-2-organic_on_model</code> on that flattened preset. The runner keeps the first passing tier. The <a href="#orca-alpha-to-print">direct Orca Alpha walkthrough</a> uses the settings saved in the 3MF.</p>
+<p>Each attempt writes the merged settings to <code>candidate-process.json</code>. Tier 2 enables automatic organic trees that may start on the model. It sets two tree-support walls, 4 mm branch diameter, a 60° branch angle, and 0.2 mm bottom Z clearance. In the merged preset, top Z clearance and support-interface settings come from the base process.</p>
 </section>
 <section aria-labelledby="files-from-a-run"><h2 id="files-from-a-run">Files from a run</h2>
 <p>Look in <code>print-runs/auto-*/</code> beside the job TOML. Each attempted tier has its own subdirectory. Completed runs record the result at the top level.</p>
