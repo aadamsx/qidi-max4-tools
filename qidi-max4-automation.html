@@ -96,6 +96,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
 <li><a href="#orca-alpha-to-print">Orca Alpha to print</a></li>
 <li><a href="#mesh-audit">Inspect an STL mesh</a></li>
+<li><a href="#mesh-audit-compare">Compare two STLs</a></li>
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
@@ -318,7 +319,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th scope="col">File</th><th scope="col">Purpose</th></tr></thead><tbody><tr><td><code>qidi.py</code></td><td>Unified terminal commands for slicing, auditing, previews, verified uploads, printer status, live controls, and print history.</td></tr>
 <tr><td><code>init_grip_project.py</code></td><td>Creates a project folder, copies a mesh and flattened presets, and writes the job TOML.</td></tr>
 <tr><td><code>auto_slice.py</code></td><td>Main local runner. Loads the job TOML, slices one plate with auto-arrange off, and tries the support tiers until one passes. Separate printer actions are available in the installed runner.</td></tr>
-<tr><td><a href="#mesh-audit"><code>mesh_audit.py</code></a></td><td>Inspect STL geometry before slicing. Reports XYZ bounds, topology, horizontal cross-sections, <a href="#mesh-audit-measurements">wall thickness, and surface steps</a>.</td></tr>
+<tr><td><a href="#mesh-audit"><code>mesh_audit.py</code></a></td><td>Inspect STL bounds, topology, and cross-sections. <a href="#mesh-audit-compare">Compare two meshes</a> or <a href="#mesh-audit-measurements">measure wall thickness and steps</a>.</td></tr>
 <tr><td><a href="#mesh-reinforce"><code>mesh_reinforce.py</code></a></td><td>Merge explicit STL additions within named TOML boxes and record the result in JSON.</td></tr>
 <tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
 <tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
@@ -417,7 +418,7 @@ qidi tune --help</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Run the local slice and audit directly</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/auto_slice.py" \
   --config "$HOME/Documents/QIDI Max4/projects/demo-bracket/max4-auto-slice.toml"</code></pre></div>
 <h4 id="example-mesh-audit"><code>mesh_audit.py</code></h4>
-<p>Use to check dimensions, inspect cross-sections at known heights, or measure wall thickness and steps along a model axis. See the <a href="#mesh-audit">mesh audit examples and full reference</a>.</p>
+<p>Use to check dimensions, inspect cross-sections at known heights, compare a revised mesh with a baseline, or measure wall thickness and steps along a model axis. See the <a href="#mesh-audit">mesh audit examples and full reference</a>.</p>
 <h4 id="example-mesh-reinforce"><code>mesh_reinforce.py</code></h4>
 <p>Use to apply pre-modeled STL additions within named boxes and save the result with a JSON report. See the <a href="#mesh-reinforce">reinforcement recipe and command</a>.</p>
 <h4 id="example-audit-gcode"><code>audit_gcode.py</code></h4>
@@ -478,7 +479,7 @@ qidi tune --help</code></pre></div>
 <tr><td><code>auto_slice.py --upload-only ATTEMPT_DIR [--print]</code></td><td>Re-audit the recorded passing tier, verify its saved hashes, then upload and read back the bytes. Add <code>--print</code> to start the verified file.</td></tr>
 <tr><td><code>print_max4.py --config TOML [--slice-only | --start] [FILE ...]</code></td><td>Prepare one plate from one or more STLs, one Orca project 3MF, or one reviewed G-code file. Explicit files replace the TOML source list. The default uploads and verifies. <code>--slice-only</code> keeps model inputs local. <code>--start</code> requires an interactive terminal and the <code>START</code> confirmation.</td></tr>
 <tr><td><code>print_max4.py status | pause | resume | cancel --filename FILE</code></td><td>Use one of the legacy printer controls. Cancellation compares the exact filename before sending the request.</td></tr>
-<tr><td><code>mesh_audit.py STL [--z-list LIST] [--z-min MM] [--z-max MM] [--z-step MM] [--y-band MM] [--wall-thickness AXIS U V] [--step AXIS SIDE U1 V1 U2 V2] [--json-out PATH]</code></td><td>Inspect a single local mesh with NumPy and Trimesh. See the <a href="#mesh-audit-reference">argument and report reference</a>.</td></tr>
+<tr><td><code>mesh_audit.py STL [--compare PATH] [--z-list LIST] [--z-min MM] [--z-max MM] [--z-step MM] [--y-band MM] [--wall-thickness AXIS U V] [--step AXIS SIDE U1 V1 U2 V2] [--json-out PATH]</code></td><td>Inspect a local mesh or compare two meshes with NumPy and Trimesh. See the <a href="#mesh-audit-reference">argument and report reference</a>.</td></tr>
 <tr><td><code>mesh_reinforce.py RECIPE.toml</code></td><td>Apply ordered STL unions within the recipe’s <a href="#mesh-reinforce">named bounds</a>.</td></tr>
 <tr><td><code>audit_gcode.py RUN_DIR</code></td><td>Read <code>sliced/plate_1.gcode</code> and both Orca CLI logs. Print JSON metrics across all layers. Exit status <code>2</code> means the audit was unavailable.</td></tr>
 <tr><td><code>audit_tree_support.py RUN_DIR --part LABEL --z MM [MM ...]</code></td><td>Check direct backing at the specified layer heights in millimeters. Use the STL basename or exact Orca object label. Exit codes are <code>0</code> for clear, <code>1</code> for findings, and <code>2</code> for unknown.</td></tr>
@@ -764,7 +765,7 @@ PYTHON</code></pre></div>
 <p>Use <code>/Users/aaron/Documents/QIDI Max4/tools/mesh_audit.py</code> before slicing to check an exported STL’s size, placement, and cross-section spans. Run it with the workspace’s Python environment, which has NumPy and Trimesh installed. The script inspects the mesh and can save a JSON report. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_audit.py">Mesh audit source</a>.</p>
 <p>Heights and bounds use the mesh’s original XYZ coordinates. Export in millimeters, because the script labels the raw STL numbers as mm and applies no scaling or repositioning. STEP/STP requires a STEP loader in the Trimesh environment. If the loader is unavailable, the command prompts you to export a millimeter STL from CAD. <a href="https://www.loc.gov/preservation/digital/formats/fdd/fdd000504.shtml">STL format reference</a> · <a href="https://trimesh.org/install.html">Trimesh loader and dependency reference</a>.</p>
 <h3 id="mesh-audit-examples">Copy and paste examples</h3>
-<p>Replace the example STL path with yours. Quote the path if it contains spaces. Each invocation takes one mesh.</p>
+<p>Replace the example STL path with yours and quote it if it contains spaces. Use <code>--compare</code> to add a second mesh. See <a href="#mesh-audit-compare">the comparison demo</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect nine exact heights in one STL</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
   "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" \
   '/path/to/demo block.stl' --z-list '5,15,25,35,45,47.5,55,65,75'</code></pre></div>
@@ -783,15 +784,62 @@ done</code></pre></div>
 <p>Check the <code>File:</code> header, the <code>Bounds XYZ:</code> line, and one summary line per requested Z, including <code>no section</code> when the cut is empty. The following excerpt comes from a synthetic 20 × 12 × 70 mm block.</p>
 <div class="snippet"><div class="snippet-bar"><span>Example output excerpt</span></div><pre tabindex="0"><code>File: demo block.stl | watertight=True | faces=12
 Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
-  Z= 35.00 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | midY(6.0) Xspan=20.0mm
-  Z= 47.50 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1
+  Z= 35.00 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1 | midY(6.0) Xspan=20.0mm
+  Z= 47.50 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1
   Z= 75.00 mm: no section</code></pre></div>
 <ul>
 <li><strong>Mesh.</strong> <code>File:</code> shows the basename, watertightness, and loaded triangle count. <code>Bounds XYZ:</code> shows size as max minus min on each axis, followed by both absolute XYZ corners.</li>
-<li><strong>Cross-section.</strong> <code>X</code> and <code>Y</code> report each cut’s minimum, maximum, and span. <code>ent</code> counts Trimesh path entities, which can include open paths. One span can cover several separate outlines or holes.</li>
+<li><strong>Cross-section.</strong> <code>X</code> and <code>Y</code> report each cut’s minimum, maximum, and span. <code>ent</code> counts Trimesh path entities, which can include open paths. <code>closed_loops</code> counts closed contours, including hole boundaries. One span can cover several separate outlines or holes.</li>
 <li><strong>Mid-Y sample.</strong> <code>midY</code> is halfway between the cut’s Y limits. <code>Xspan</code> here spans only the section vertices within the selected Y band. If no vertices land in the band, the field is omitted, even when a segment crosses it. Use a <a href="#mesh-audit-measurements">wall thickness probe</a> to measure contiguous material at a specific point.</li>
 <li><strong>Missing cut.</strong> Check Z against the reported min and max. A plane outside the mesh gives <code>no section</code>. At an exact end face, try a nearby interior Z to distinguish a boundary case from an empty cut.</li>
 </ul>
+<h3 id="mesh-audit-compare">Compare two STLs with <code>--compare</code></h3>
+<p>Paste the whole block into iTerm. It exports a 20 × 12 × 4 mm baseline block and a revised STL with two separate blocks, one of which reaches 6 mm. It runs the audit on both at Z = 2, 5, and 7 mm and saves both STLs and <code>comparison.json</code> in a fresh temporary folder.</p>
+<div class="snippet"><div class="snippet-bar"><span>Generate and compare two synthetic STLs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B - &lt;&lt;'PYTHON'
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import mkdtemp
+
+import trimesh
+
+tools = Path.home() / "Documents" / "QIDI Max4" / "tools"
+demo = Path(mkdtemp(prefix="qidi-compare-demo-", dir="/tmp")).resolve()
+print(f"Demo files: {demo}", flush=True)
+
+def box(low, high):
+    size = [end - start for start, end in zip(low, high)]
+    center = [(start + end) / 2 for start, end in zip(low, high)]
+    mesh = trimesh.creation.box(extents=size)
+    mesh.apply_translation(center)
+    return mesh
+
+baseline = demo / "baseline.stl"
+revised = demo / "revised.stl"
+box((0, 0, 0), (20, 12, 4)).export(baseline)
+trimesh.util.concatenate([
+    box((0, 1, 0), (9, 12, 4)),
+    box((12, 1, 0), (24, 12, 6)),
+]).export(revised)
+
+subprocess.run([
+    sys.executable, "-B", tools / "mesh_audit.py", baseline,
+    "--compare", revised, "--z-list", "2,5,7",
+    "--json-out", demo / "comparison.json",
+], check=True)
+PYTHON</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Selected output from the demo</span></div><pre tabindex="0"><code>Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
+  Extents: [20.0, 12.0, 4.0] | [24.0, 11.0, 6.0] | [4.0, -1.0, 2.0]
+  Min: [0.0, 0.0, 0.0] | [0.0, 1.0, 0.0] | [0.0, 1.0, 0.0]
+  Max: [20.0, 12.0, 4.0] | [24.0, 12.0, 6.0] | [4.0, 0.0, 2.0]
+  Z=  2.00 mm
+    Delta span: X +4 mm, Y -1 mm | closed loops +1</code></pre></div>
+<ul>
+<li><strong>Bounding box.</strong> Each delta is the compared value minus the baseline. The revised STL is 4 mm wider in X, 1 mm narrower in Y, and 2 mm taller. The minimum Y moved from 0 to 1 mm while the maximum stayed at 12 mm. A translation shows up in both corners with zero change in size.</li>
+<li><strong>At Z = 2 mm.</strong> The X span grows from 20 to 24 mm and the Y span shrinks from 12 to 11 mm. There are two closed loops in the revised cut and one in the baseline. Here the extra loop comes from the second block. A hole can also add a closed loop, so the count alone cannot tell you how many separate solids the cut crosses. The X span includes the gap between the blocks.</li>
+<li><strong>At Z = 5 or 7 mm.</strong> At 5 mm, only the revised STL has a section. At 7 mm, both say <code>no section</code>. A missing cut leaves its deltas unavailable in the terminal and <code>null</code> in JSON.</li>
+</ul>
+<p>The JSON keeps the baseline at the top level. Look under <code>compare</code> for the revised mesh, <code>bounds_delta_mm</code> for XYZ changes, and <code>z_slice_deltas</code> for the X/Y span and loop-count changes at each height. When comparing your own STLs, export both in the same units and coordinate frame so the cuts sample the same part locations.</p>
 <h3 id="mesh-audit-measurements">Measure wall thickness and steps</h3>
 <p>Use <code>--wall-thickness</code> to measure each uninterrupted span of solid material along a line through a mesh. Both measurements require a watertight mesh with consistent outward winding. Use <code>--step</code> to compare the outer surface on the same side of the mesh at two locations. Choose <code>min</code> for the lower coordinate or <code>max</code> for the higher coordinate. The step is signed and equals the second surface coordinate minus the first.</p>
 <p>The axis is the measurement direction. Enter the other two coordinates in XYZ order, in millimeters. For <code>x</code>, enter Y and Z. For <code>y</code>, enter X and Z. For <code>z</code>, enter X and Y. Repeat either flag to sample more locations.</p>
@@ -834,13 +882,14 @@ PYTHON</code></pre></div>
 <p>Use probe locations inside the faces you intend to sample. For a line that misses the solid, move it into the intended region. For an ambiguous result at an edge or along a face, move the probe slightly into the face’s interior. On a sloped wall, the reported span is the distance along the selected axis. Use a CAD measurement when you need thickness perpendicular to that wall.</p>
 <h3 id="mesh-audit-reference">Command and JSON reference</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Argument</th><th scope="col">Behavior</th></tr></thead><tbody>
-<tr><td><code>mesh_path</code></td><td>One input file. Use STL, or STEP/STP with a compatible Trimesh loader. The script expands <code>~</code> and resolves the input path.</td></tr>
+<tr><td><code>mesh_path</code></td><td>Primary input file. Use STL, or STEP/STP with a compatible Trimesh loader. The script expands <code>~</code> and resolves the input path.</td></tr>
+<tr><td><code>--compare PATH</code></td><td>Report XYZ bounds, X/Y spans, and closed-loop changes at the same Z heights. The positional input is the baseline. Wall thickness and step probes use that baseline.</td></tr>
 <tr><td><code>--z-list Z1,Z2,…</code></td><td>Use explicit model-space heights in the supplied order. A supplied list takes priority over the range options. Empty comma-separated entries are skipped, and the list must contain at least one height. Every supplied height must be a finite number.</td></tr>
 <tr><td><code>--z-min MM</code>, <code>--z-max MM</code>, <code>--z-step MM</code></td><td>All three values must be finite, with a positive step and a minimum at or below the maximum. Sampling starts at the minimum and stops at the last step at or below the maximum. The defaults of 5, 80, and 10 mm produce 5, 15, …, 75 mm. Include an exact off-step height with <code>--z-list</code>.</td></tr>
 <tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
 <tr><td><code>--wall-thickness AXIS U V</code></td><td>Report each solid span intersected by the axis-aligned line at the other two coordinates. Repeat the option to measure more locations.</td></tr>
 <tr><td><code>--step AXIS SIDE U1 V1 U2 V2</code></td><td>Compare the selected <code>min</code> or <code>max</code> surface at two locations along the same axis. Repeat the option to measure more pairs.</td></tr>
-<tr><td><code>--json-out PATH</code></td><td>Create a new file for the full JSON report. Existing destinations are refused. The terminal prints <code>Wrote JSON report:</code> with the report path on success.</td></tr>
+<tr><td><code>--json-out PATH</code></td><td>Create a new file for the full JSON report with sorted keys. Existing destinations are refused. The terminal prints <code>Wrote JSON report:</code> with the report path on success.</td></tr>
 <tr><td><code>-h</code>, <code>--help</code></td><td>Show the available arguments and exit. Pass it in place of the input path.</td></tr>
 </tbody></table></div>
 <p><code>main</code> validates the heights with <code>parse_z_list</code>, loads the mesh, and prints the results. When requested, <code>write_report</code> saves the JSON to a new file and removes incomplete output if writing fails. <code>summarize_mesh</code> cuts the triangle mesh with a +Z normal at each requested height. It measures the returned vertices and rounds the XYZ bounds and span values to two decimals. <a href="https://trimesh.org/trimesh.base.html#trimesh.base.Trimesh.section">Trimesh section API</a>.</p>
@@ -849,14 +898,15 @@ PYTHON</code></pre></div>
 <tr><td><code>watertight</code>, <code>winding_consistent</code>, <code>faces</code>, <code>vertices</code></td><td>Trimesh topology checks and counts for the loaded mesh. A completed report can include a false topology flag or an empty cut. Check the fields themselves when verifying geometry.</td></tr>
 <tr><td><code>bounds_mm.min</code>, <code>bounds_mm.max</code>, <code>bounds_mm.extents_xyz</code></td><td>Three XYZ arrays recording lower corner, upper corner, and size.</td></tr>
 <tr><td><code>z_slices[].z_mm</code>, <code>z_slices[].present</code></td><td>Requested coordinate and whether the cut returned vertices. These two fields are always present for each requested height.</td></tr>
-<tr><td><code>entities</code>, <code>x_min</code>, <code>x_max</code>, <code>x_span</code>, <code>y_min</code>, <code>y_max</code>, <code>y_span</code></td><td>Fields added for a cut with vertices. Bounds and spans describe the full cut.</td></tr>
+<tr><td><code>entities</code>, <code>closed_loops</code>, <code>x_min</code>, <code>x_max</code>, <code>x_span</code>, <code>y_min</code>, <code>y_max</code>, <code>y_span</code></td><td>Fields added for a cut with vertices. Bounds and spans describe the full cut. Closed loops include both outer contours and hole boundaries.</td></tr>
 <tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
+<tr><td><code>compare</code></td><td>Second mesh summary, XYZ <code>bounds_delta_mm</code> arrays, and <code>z_slice_deltas</code> with <code>x_span_delta_mm</code>, <code>y_span_delta_mm</code>, and <code>closed_loops_delta</code>. Present only with <code>--compare</code>.</td></tr>
 <tr><td><code>wall_thickness</code></td><td>Optional list of wall probes with the axis, sample coordinates, status (<code>measured</code>, <code>empty</code>, or <code>ambiguous</code>), and solid spans. Each span gives <code>min_mm</code>, <code>max_mm</code>, and <code>thickness_mm</code>.</td></tr>
 <tr><td><code>steps</code></td><td>Optional list of step measurements with the axis, side, both surface probes, and the signed difference <code>delta_mm</code>. A missing or ambiguous surface gives a null difference.</td></tr>
 </tbody></table></div>
 <p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
 <h3 id="mesh-audit-tests">Run the mesh audit tests</h3>
-<p>The suite uses synthetic STLs in temporary folders. It checks the file header, XYZ bounds, section summaries, and JSON report, plus <a href="#mesh-audit-measurements">wall and step measurements</a> on a stepped block. It also tests output collisions, symlink protection, Z validation, and the STEP help and fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for the stepped-block fixture. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
+<p>The suite uses synthetic STLs in temporary folders. It checks XYZ bounds, closed loops, section spans, comparison deltas, and deterministic JSON. It also covers <a href="#mesh-audit-measurements">wall and step measurements</a>, missing or invalid mesh files, output collisions, symlinks, Z validation, and the STEP fallback message. Run it with the modeling Python environment. It supplies NumPy and Trimesh for the audit and Manifold3D for the stepped-block fixture. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_audit.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline mesh audit suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_audit)</code></pre></div>
 </section>

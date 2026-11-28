@@ -77,14 +77,100 @@ class MeshAuditTests(unittest.TestCase):
         )
         self.assertTrue(report["watertight"])
         self.assertTrue(report["winding_consistent"])
+        self.assertNotIn("compare", report)
         self.assertNotIn("wall_thickness", report)
         self.assertNotIn("steps", report)
         self.assertEqual([row["z_mm"] for row in report["z_slices"]], heights)
         interior = report["z_slices"][3]
         self.assertTrue(interior["present"])
         self.assertEqual((interior["x_span"], interior["y_span"]), (20, 12))
+        self.assertEqual(interior["closed_loops"], 1)
         self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
         self.assertEqual(self.source.read_bytes(), source_bytes)
+
+    def test_compare_reports_bounds_and_pairs_slices_in_requested_order(self):
+        left = mesh_audit.trimesh.creation.box(extents=[6, 5, 25])
+        left.apply_translation([1, 3.5, 22.5])
+        right = mesh_audit.trimesh.creation.box(extents=[8, 7, 70])
+        right.apply_translation([22, 6.5, 45])
+        comparison = self.root / "separate blocks.stl"
+        mesh_audit.trimesh.util.concatenate([left, right]).export(comparison)
+        report_path = self.root / "comparison.json"
+
+        code, stdout, stderr = self.run_main(
+            self.source, "--compare", comparison, "--z-list", "15,5,15,50,75,85",
+            "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn(self.source.name, stdout)
+        self.assertIn(comparison.name, stdout)
+        self.assertIn("Delta [dx, dy, dz]", stdout)
+        self.assertIn("no section", stdout)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        compared = report["compare"]
+        self.assertEqual(report["source_file"], str(self.source))
+        self.assertEqual(compared["source_file"], str(comparison))
+        self.assertEqual(compared["bounds_mm"], {
+            "min": [-2, 1, 10], "max": [26, 10, 80], "extents_xyz": [28, 9, 70],
+        })
+        self.assertEqual(compared["bounds_delta_mm"], {
+            "min": [-2, 1, 10], "max": [6, -2, 10], "extents_xyz": [8, -3, 0],
+        })
+        slices = compared["z_slices"]
+        first = slices[0]
+        self.assertEqual(first["closed_loops"], 2)
+        self.assertEqual(
+            (first["x_min"], first["x_max"], first["y_min"], first["y_max"]), (-2, 26, 1, 10),
+        )
+        self.assertFalse(slices[1]["present"])
+        self.assertTrue(slices[4]["present"])
+        self.assertFalse(slices[5]["present"])
+        self.assertFalse(report["z_slices"][4]["present"])
+        fields = ("z_mm", "x_span_delta_mm", "y_span_delta_mm", "closed_loops_delta")
+        self.assertEqual(
+            [tuple(row[field] for field in fields) for row in compared["z_slice_deltas"]],
+            [(15, 8, -3, 1), (5, None, None, None), (15, 8, -3, 1),
+             (50, -12, -5, 0), (75, None, None, None), (85, None, None, None)],
+        )
+
+    def test_comparison_json_is_byte_stable_and_separates_translation_from_size(self):
+        mesh = mesh_audit.trimesh.load(self.source, force="mesh")
+        mesh.apply_translation([3, -1, 2])
+        comparison = self.root / "translated block.stl"
+        mesh.export(comparison)
+        outputs = [self.root / "first.json", self.root / "second.json"]
+        for path in outputs:
+            code, _, stderr = self.run_main(
+                self.source, "--compare", comparison, "--z-list", "15,80", "--json-out", path,
+            )
+            self.assertEqual((code, stderr), (0, ""))
+
+        def sorted_object(pairs):
+            keys = [key for key, _ in pairs]
+            self.assertEqual(keys, sorted(keys))
+            return dict(pairs)
+
+        self.assertEqual(outputs[0].read_bytes(), outputs[1].read_bytes())
+        report = json.loads(outputs[0].read_bytes(), object_pairs_hook=sorted_object)
+        self.assertEqual(report["compare"]["bounds_delta_mm"], {
+            "min": [3, -1, 2], "max": [3, -1, 2], "extents_xyz": [0, 0, 0],
+        })
+        self.assertEqual(report["compare"]["z_slice_deltas"][0]["x_span_delta_mm"], 0)
+
+    def test_unloadable_input_paths_are_usage_errors(self):
+        missing = self.root / "missing.stl"
+        empty = self.root / "empty.stl"
+        empty.write_bytes(bytes(84))  # Binary STL header with zero triangles.
+        report_path = self.root / "unused.json"
+        for path in (missing, empty):
+            for args in ((path,), (self.source, "--compare", path)):
+                with self.subTest(args=args):
+                    code, stdout, stderr = self.run_main(*args, "--json-out", report_path)
+                    self.assertEqual((code, stdout), (2, ""))
+                    self.assertIn(path.name, stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertFalse(report_path.exists())
 
     def test_stepped_block_reports_solid_spans_and_signed_steps(self):
         if "manifold" not in mesh_audit.trimesh.boolean.engines_available:
@@ -117,6 +203,7 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual((code, stderr), (0, ""))
         report = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertEqual(stepped.read_bytes(), original)
+        self.assertEqual([row["closed_loops"] for row in report["z_slices"]], [2, 1])
         expected_walls = [
             ("x", {"y": 6, "z": 2}, "measured", [(0, 7, 7), (9, 20, 11)]),
             ("y", {"x": 8, "z": 2}, "measured", [(0, 4, 4), (8, 12, 4)]),
@@ -188,9 +275,13 @@ class MeshAuditTests(unittest.TestCase):
         open_mesh.update_faces(list(range(len(open_mesh.faces) - 1)))
         open_path = self.root / "open.stl"
         open_mesh.export(open_path)
-        code, stdout, stderr = self.run_main(open_path, "--z-list", "2")
+        report_path = self.root / "open.json"
+        code, stdout, stderr = self.run_main(open_path, "--z-list", "2", "--json-out", report_path)
         self.assertEqual((code, stderr), (0, ""))
         self.assertIn("watertight=False", stdout)
+        report = json.loads(report_path.read_bytes())
+        self.assertTrue(report["z_slices"][0]["present"])
+        self.assertEqual(report["z_slices"][0]["closed_loops"], 0)
 
         code, _, stderr = self.run_main(open_path, "--wall-thickness", "z", "2", "3")
         self.assertEqual(code, 2)

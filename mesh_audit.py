@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import stat
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -135,6 +136,27 @@ def format_point(point: dict) -> str:
     return ", ".join(f"{axis.upper()}={value:g}" for axis, value in point.items()) + " mm"
 
 
+def load_mesh(path: str) -> tuple[Path, trimesh.Trimesh]:
+    try:
+        source = Path(path).expanduser().resolve()
+        file_type = source.suffix.lower().lstrip(".")
+        if file_type in {"step", "stp"} and file_type not in trimesh.available_formats():
+            raise ValueError("STEP/STP requires an optional Trimesh loader. Export an STL in millimeters and audit that file.")
+        if not stat.S_ISREG(source.stat().st_mode):
+            raise ValueError("Expected a regular mesh file.")
+        mesh = trimesh.load_mesh(source)
+    except FileNotFoundError:
+        raise ValueError(f"Mesh file not found: {path}") from None
+    except (OSError, ValueError, ImportError, RuntimeError, EOFError) as error:
+        raise ValueError(f"Could not load mesh {path!r}: {error}") from None
+
+    if mesh.is_empty or not len(mesh.faces):
+        raise ValueError(f"Mesh has no faces: {source}")
+    if not np.isfinite(mesh.vertices).all():
+        raise ValueError(f"Mesh has non-finite coordinates: {source}")
+    return source, mesh
+
+
 def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: float = 2.0) -> dict:
     bounds = mesh.bounds
     extents = mesh.extents
@@ -153,6 +175,7 @@ def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: floa
             "z_mm": z,
             "present": True,
             "entities": len(sec.entities),
+            "closed_loops": len(sec.paths),
             "x_min": round(float(smin[0]), 2),
             "x_max": round(float(smax[0]), 2),
             "x_span": round(float(smax[0] - smin[0]), 2),
@@ -185,8 +208,56 @@ def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: floa
     }
 
 
+def compare_reports(baseline: dict, compared: dict) -> dict:
+    bounds_delta = {
+        key: [round(after - before, 2) for before, after in zip(values, compared["bounds_mm"][key], strict=True)]
+        for key, values in baseline["bounds_mm"].items()
+    }
+    slices = []
+    for before, after in zip(baseline["z_slices"], compared["z_slices"], strict=True):
+        delta = {"z_mm": before["z_mm"], "x_span_delta_mm": None,
+                 "y_span_delta_mm": None, "closed_loops_delta": None}
+        if before["present"] and after["present"]:
+            delta.update(
+                x_span_delta_mm=round(after["x_span"] - before["x_span"], 2),
+                y_span_delta_mm=round(after["y_span"] - before["y_span"], 2),
+                closed_loops_delta=after["closed_loops"] - before["closed_loops"],
+            )
+        slices.append(delta)
+    return dict(compared, bounds_delta_mm=bounds_delta, z_slice_deltas=slices)
+
+
+def describe_section(section: dict) -> str:
+    if not section["present"]:
+        return "no section"
+    mid_y = ""
+    if "mid_y_x_span_mm" in section:
+        mid_y = f" | midY({section['mid_y_mm']}) Xspan={section['mid_y_x_span_mm']}mm"
+    return (
+        f"X[{section['x_min']:6.2f}, {section['x_max']:6.2f}] (span {section['x_span']:5.2f}) "
+        f"| Y[{section['y_min']:6.2f}, {section['y_max']:6.2f}] (span {section['y_span']:5.2f}) "
+        f"| ent={section['entities']} | closed_loops={section['closed_loops']}{mid_y}"
+    )
+
+
+def print_comparison(baseline: dict, compared: dict) -> None:
+    print(f"Compared file: {Path(compared['source_file']).name} | watertight={compared['watertight']} | faces={compared['faces']}")
+    print("Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]")
+    for label, key in (("Extents", "extents_xyz"), ("Min", "min"), ("Max", "max")):
+        print(f"  {label}: {baseline['bounds_mm'][key]} | {compared['bounds_mm'][key]} | {compared['bounds_delta_mm'][key]}")
+    for before, after, delta in zip(baseline["z_slices"], compared["z_slices"], compared["z_slice_deltas"], strict=True):
+        print(f"  Z={before['z_mm']:6.2f} mm")
+        print(f"    Baseline: {describe_section(before)}")
+        print(f"    Compared: {describe_section(after)}")
+        if delta["x_span_delta_mm"] is None:
+            print("    Delta unavailable: both meshes must have a section at this height")
+        else:
+            print(f"    Delta span: X {delta['x_span_delta_mm']:+g} mm, Y {delta['y_span_delta_mm']:+g} mm"
+                  f" | closed loops {delta['closed_loops_delta']:+d}")
+
+
 def write_report(path: Path, report: dict) -> None:
-    contents = json.dumps(report, indent=2, allow_nan=False) + "\n"
+    contents = json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         output = path.open("x", encoding="utf-8")
@@ -206,6 +277,11 @@ def main() -> None:
         "mesh_path",
         help="Path to an STL file. STEP/STP needs an optional Trimesh loader. "
              "Export to STL if that loader is unavailable.",
+    )
+    parser.add_argument(
+        "--compare", metavar="PATH",
+        help="Compare a second mesh's XYZ bounds and cross-sections at the same Z heights. "
+             "Deltas are compared minus baseline. Wall and step probes use the baseline mesh.",
     )
     parser.add_argument("--z-list", help="Comma-separated finite Z heights in mm, e.g. '10,25,47.5,60'")
     parser.add_argument("--z-min", type=float, default=5.0, help="Start Z in mm when --z-list is omitted")
@@ -235,24 +311,20 @@ def main() -> None:
                 raise ValueError("--step SIDE must be min or max.")
             axis_index, point_pair = parse_probe(axis, coordinates, "--step")
             steps.append((axis_index, side, point_pair))
+        src, mesh = load_mesh(args.mesh_path)
+        compared_mesh = load_mesh(args.compare) if args.compare is not None else None
     except ValueError as error:
         parser.error(str(error))
-
-    src = Path(args.mesh_path).expanduser().resolve()
-    file_type = src.suffix.lower().lstrip(".")
-    if file_type in {"step", "stp"} and file_type not in trimesh.available_formats():
-        parser.error("STEP/STP requires an optional Trimesh loader. Export an STL in millimeters and audit that file.")
-    loaded = trimesh.load(src, force="mesh")
-    if isinstance(loaded, trimesh.Scene):
-        meshes = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
-        mesh = trimesh.util.concatenate(meshes)
-    else:
-        mesh = loaded
 
     if (walls or steps) and not mesh.is_volume:
         parser.error("Wall thickness and step probes require a watertight mesh with consistent outward winding.")
     report = summarize_mesh(mesh, z_values, y_band_mm=args.y_band)
     report["source_file"] = str(src)
+    if compared_mesh is not None:
+        other_source, other_mesh = compared_mesh
+        other_report = summarize_mesh(other_mesh, z_values, y_band_mm=args.y_band)
+        other_report["source_file"] = str(other_source)
+        report["compare"] = compare_reports(report, other_report)
     if walls:
         report["wall_thickness"] = [dict(probe_mesh(mesh, axis, point), axis=AXES[axis])
                                     for axis, point in walls]
@@ -260,17 +332,13 @@ def main() -> None:
         report["steps"] = [measure_step(mesh, axis, side, point_pair) for axis, side, point_pair in steps]
 
     print(f"File: {src.name} | watertight={report['watertight']} | faces={report['faces']}")
-    b = report["bounds_mm"]
-    print(f"Bounds XYZ: {b['extents_xyz']} mm | min={b['min']} | max={b['max']}")
-    for s in report["z_slices"]:
-        if not s["present"]:
-            print(f"  Z={s['z_mm']:6.2f} mm: no section")
-            continue
-        mid_str = f" | midY({s['mid_y_mm']}) Xspan={s['mid_y_x_span_mm']}mm" if "mid_y_x_span_mm" in s else ""
-        print(
-            f"  Z={s['z_mm']:6.2f} mm: X[{s['x_min']:6.2f}, {s['x_max']:6.2f}] (span {s['x_span']:5.2f}) "
-            f"| Y[{s['y_min']:6.2f}, {s['y_max']:6.2f}] (span {s['y_span']:5.2f}) | ent={s['entities']}{mid_str}"
-        )
+    if "compare" in report:
+        print_comparison(report, report["compare"])
+    else:
+        bounds = report["bounds_mm"]
+        print(f"Bounds XYZ: {bounds['extents_xyz']} mm | min={bounds['min']} | max={bounds['max']}")
+        for section in report["z_slices"]:
+            print(f"  Z={section['z_mm']:6.2f} mm: {describe_section(section)}")
 
     for wall in report.get("wall_thickness", []):
         location = format_point(wall["at_mm"])
