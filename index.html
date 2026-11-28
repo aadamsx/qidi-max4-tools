@@ -91,6 +91,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <nav aria-label="On this page"><ul><li><a href="#project-initializer">From model to print</a></li>
 <li><a href="#tool-inventory">Tool inventory</a></li>
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
+<li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
 <li><a href="#files-from-a-run">Files from a run</a></li>
@@ -125,7 +126,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 </tbody></table></div>
 
 <h3>3. Prepare the three preset JSON files</h3>
-<p>These examples show selected settings from the saved test-tag presets. Use the linked complete files with the <a href="#example-job-toml">generated TOML example</a>.</p>
+<p>These examples show selected settings from the saved test-tag presets. The complete preset links refer to files in the local QIDI workspace. Use those files or your own matching presets with the <a href="#example-job-toml">generated TOML example</a>.</p>
 <p><strong>Machine preset.</strong> The printer model and nozzle size identify the hardware. The full file also includes bed exclusions, motion limits, and machine start and end G-code. <a href="projects/001-first-test-tag/sliced/profiles/printer.json">Open the complete printer.json</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>printer.json excerpt</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
   "type": "machine",
@@ -315,6 +316,8 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>slice_max4.py</code></td><td>Standalone local slicer with stock Max4 presets. It auto-arranges the input and writes to an output folder you select.</td></tr>
 <tr><td><code>orca_alpha_cli.py</code></td><td>Wrapper for the separate Orca Alpha app with an isolated data directory.</td></tr>
 <tr><td><code>orca_alpha_mcp.py</code></td><td>Client for the Alpha MCP’s profile discovery, local slice, and G-code metadata tools.</td></tr>
+<tr><td><code>solidcraft_mcp.py</code></td><td>Launches or connects to the desktop SolidCraft MCP bridge.</td></tr>
+<tr><td><code>test_qidi.py</code></td><td>Offline tests for CLI parsing, job selection, history, previews, and mocked printer controls.</td></tr>
 <tr><td><code>test_auto_slice.py</code></td><td>Offline tests with synthetic G-code and mocked slicing and printer calls.</td></tr>
 <tr><td><code>test_init_grip_project.py</code></td><td>Offline tests for input discovery, overrides, recipe creation, and project isolation.</td></tr></tbody></table></div>
 <p>The active bridge registrations are read from <code>/Users/aaron/.codex/config.toml</code>. The reference copies are <code>/Users/aaron/Documents/QIDI Max4/config/codex-mcp.toml</code>, <code>orca-alpha-mcp.toml</code>, and <code>grok-qidi-mcp.toml</code> in that same config directory.</p>
@@ -324,6 +327,22 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <section aria-labelledby="qidi-cli"><h2 id="qidi-cli">QIDI command-line utility</h2>
 <p>Add this line to <code>/Users/aaron/.zshrc</code> or paste it into the current iTerm session.</p>
 <div class="snippet"><div class="snippet-bar"><span>iTerm alias</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>alias qidi="/opt/homebrew/bin/python3 '/Users/aaron/Documents/QIDI Max4/tools/qidi.py'"</code></pre></div>
+<h3 id="qidi-command-reference">All qidi commands</h3>
+<p>Square brackets mark optional arguments. Use <code>qidi COMMAND --help</code> for help with a specific command. The project option can go before or after <code>history</code>, <code>slice</code>, <code>audit</code>, <code>preview</code>, and <code>upload</code>. For the last three, supply a run directory or select a project to use its latest accepted tier.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Command and options</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><code>qidi status</code></td><td>Read the printer, current job, temperatures, live overrides, and QIDI Box status.</td></tr>
+<tr><td><code>qidi ping</code></td><td>Check the configured Moonraker endpoint.</td></tr>
+<tr><td><code>qidi history [--project NAME] [--limit N] [--files]</code></td><td>Show print history and local runs. The default limit is 10 entries per list.</td></tr>
+<tr><td><code>qidi slice [--project NAME] [--config PATH] [--print]</code></td><td>Slice and audit one plate. Supply a project or recipe path. An explicit recipe path takes priority.</td></tr>
+<tr><td><code>qidi audit [RUN_DIR] [--project NAME]</code></td><td>Measure an existing slice from its G-code and Orca logs.</td></tr>
+<tr><td><code>qidi preview [RUN_DIR] [--project NAME] [--orca]</code></td><td>Open the plate images in Preview, or open the saved 3MF in OrcaSlicer with the flag.</td></tr>
+<tr><td><code>qidi upload [RUN_DIR] [--project NAME] [--require-refill] [--print]</code></td><td>Recheck a passing slice and verify the upload. The flags add the Box refill check and request a print start.</td></tr>
+<tr><td><code>qidi tune [--temp C] [--speed PCT] [--bed C] [--flow PCT]</code></td><td>Set and verify one or more live Klipper overrides.</td></tr>
+<tr><td><code>qidi refill {on,off}</code></td><td>Set and verify the QIDI Box Auto-Refill setting.</td></tr>
+<tr><td><code>qidi pause</code></td><td>Pause the current print and verify the paused state.</td></tr>
+<tr><td><code>qidi resume</code></td><td>Resume a paused print and verify the printing state.</td></tr>
+<tr><td><code>qidi cancel --yes --filename FILE</code></td><td>Cancel the named active print after checking its exact filename.</td></tr>
+</tbody></table></div>
 <h3>Check the printer</h3>
 <p><code>status</code> shows printer and job state, active filename, progress, elapsed time, filament used, actual and target temperatures for the nozzle and bed, and speed and flow as percentages. <code>ping</code> checks the configured Moonraker <code>/server/info</code> endpoint with an eight-second total timeout.</p>
 <p>When the QIDI Box is enabled, <code>status</code> also shows <code>Box active</code>, <code>Auto-refill</code> as <code>ON</code> or <code>OFF</code> from <code>save_variables.variables.auto_reload_detect</code>, and <code>Backup slots</code> with the matching inserted slots or <code>(none matching)</code>.</p>
@@ -354,6 +373,71 @@ qidi preview --project 001-first-test-tag --orca</code></pre></div>
 </ul>
 <div class="snippet"><div class="snippet-bar"><span>Command help</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi --help
 qidi tune --help</code></pre></div>
+</section>
+<section aria-labelledby="direct-tools"><h2 id="direct-tools">Standalone tools and integrations</h2>
+<p>Run the script forms below from the workspace’s <code>tools/</code> directory with <code>/opt/homebrew/bin/python3</code>. Replace uppercase path and name placeholders with your own values.</p>
+<h3 id="job-utilities">Project setup, slicing, and audits</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
+<tr><td><code>init_grip_project.py [--project NAME] [--source-dir DIR] [--bed-type TYPE] [--mesh PATH] [--printer-json PATH] [--process-json PATH] [--filament-json PATH]</code></td><td>Write a starter TOML and copy the resolved inputs into a new project. The <a href="#initialize-project">initialization walkthrough</a> lists all defaults and missing-input behavior.</td></tr>
+<tr><td><code>auto_slice.py --config TOML [--print]</code></td><td>Slice and audit one STL or one arranged Orca 3MF. The default run stays local. With <code>--print</code>, a passing attempt is uploaded, byte-verified, and started after the readiness check.</td></tr>
+<tr><td><code>auto_slice.py --upload-only ATTEMPT_DIR [--print]</code></td><td>Re-audit the recorded passing tier, verify its saved hashes, then upload and read back the bytes. Add <code>--print</code> to start the verified file.</td></tr>
+<tr><td><code>print_max4.py --config TOML [--slice-only | --start] [FILE ...]</code></td><td>Prepare one plate from one or more STLs, one Orca project 3MF, or one reviewed G-code file. Explicit files replace the TOML source list. The default uploads and verifies. <code>--slice-only</code> keeps model inputs local. <code>--start</code> requires an interactive terminal and the <code>START</code> confirmation.</td></tr>
+<tr><td><code>print_max4.py status | pause | resume | cancel --filename FILE</code></td><td>Use one of the legacy printer controls. Cancellation compares the exact filename before sending the request.</td></tr>
+<tr><td><code>audit_gcode.py RUN_DIR</code></td><td>Read <code>sliced/plate_1.gcode</code> and both Orca CLI logs. Print JSON metrics across all layers. Exit status <code>2</code> means the audit was unavailable.</td></tr>
+<tr><td><code>audit_tree_support.py RUN_DIR --part LABEL --z MM [MM ...]</code></td><td>Check direct backing at the specified layer heights in millimeters. Use the STL basename or exact Orca object label. Exit codes are <code>0</code> for clear, <code>1</code> for findings, and <code>2</code> for unknown.</td></tr>
+<tr><td><code>slice_max4.py MODEL --output-dir DIR --bed-type TYPE [--filament PRESET]</code></td><td>Arrange and slice an STL, STEP, or 3MF locally with the stock 0.4 mm machine and standard process. The filament defaults to <code>Generic PLA @Qidi X-Max 4 0.4 nozzle</code>. This helper needs the unpacked <code>Resources/profiles/Qidi.json</code> bundle.</td></tr>
+</tbody></table></div>
+<p>The installed OrcaSlicer 2.5.2 app uses a <code>Qidi.opc</code> bundle. The saved-preset workflow in <a href="#project-initializer">From model to print</a> uses explicit flattened files.</p>
+<h3 id="bridge-utilities">Printer, Orca Alpha, and SolidCraft bridges</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
+<tr><td><code>printer_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke a tool in the <code>qidi_max4</code> allowlist from <code>~/.codex/config.toml</code>. Arguments default to <code>{}</code>. A UTF-8 JSON arguments file takes priority over the inline object.</td></tr>
+<tr><td><code>orca_alpha_cli.py [ORCA_FLAGS ...]</code></td><td>Pass flags to the separate Orca Alpha executable. The wrapper owns <code>--datadir</code> and uses the workspace’s <code>config/orca-alpha-mcp-data/</code> directory.</td></tr>
+<tr><td><code>orca_alpha_mcp.py list</code></td><td>List the configured Alpha tool schemas.</td></tr>
+<tr><td><code>orca_alpha_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke one tool in the configured <code>orcaslicer_alpha</code> allowlist. Arguments default to <code>{}</code>. Use a JSON arguments file for larger objects.</td></tr>
+<tr><td><code>solidcraft_mcp.py</code></td><td>Launch the installed SolidCraft app if its control port is closed. Connect MCP to <code>127.0.0.1:7878</code> with the local QIDI workspace as the allowed file path. This is the desktop MCP server entry point.</td></tr>
+</tbody></table></div>
+<div class="snippet"><div class="snippet-bar"><span>Read the current job and list Alpha schemas</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>cd '/Users/aaron/Documents/QIDI Max4/tools'
+/opt/homebrew/bin/python3 -B printer_mcp.py moonraker_objects_query '{"objects":{"print_stats":["state","filename"]}}'
+/opt/homebrew/bin/python3 -B orca_alpha_mcp.py list</code></pre></div>
+<h3 id="moonraker-tools">QIDI Moonraker tools</h3>
+<p>These 22 tools are enabled in the workspace’s QIDI bridge. A question mark marks an optional JSON field. Pass <code>{}</code> for a tool with no arguments.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><code>moonraker_mcp_version</code></td><td><code>{}</code></td><td>Read the bridge version and revision.</td></tr>
+<tr><td><code>moonraker_server_info</code></td><td><code>{}</code></td><td>Read Moonraker version and component status.</td></tr>
+<tr><td><code>moonraker_printer_info</code></td><td><code>{}</code></td><td>Read Klipper state and firmware details.</td></tr>
+<tr><td><code>moonraker_objects_list</code></td><td><code>{}</code></td><td>Discover queryable printer objects.</td></tr>
+<tr><td><code>moonraker_objects_query</code></td><td><code>objects</code></td><td>Read selected printer fields. Map each object to an array of fields or null for all fields.</td></tr>
+<tr><td><code>moonraker_temperature_store</code></td><td><code>include_monitors?</code></td><td>Read cached heater and sensor temperatures.</td></tr>
+<tr><td><code>moonraker_files_list</code></td><td><code>root?</code></td><td>List files under a file-manager root.</td></tr>
+<tr><td><code>moonraker_files_directory</code></td><td><code>path?, extended?</code></td><td>List directory contents and disk usage.</td></tr>
+<tr><td><code>moonraker_files_metadata</code></td><td><code>filename</code></td><td>Read parsed G-code metadata for a file.</td></tr>
+<tr><td><code>moonraker_files_thumbnails</code></td><td><code>filename</code></td><td>List thumbnails embedded in a G-code file.</td></tr>
+<tr><td><code>moonraker_files_upload</code></td><td><code>filename, content, path?, root?, start_print?</code></td><td>Upload file content. For a verified Max4 job, send the actual G-code text with <code>start_print</code> set to <code>false</code> and verify the uploaded file before starting.</td></tr>
+<tr><td><code>moonraker_print_start</code></td><td><code>filename</code></td><td>Start a verified G-code file from the printer’s G-code root.</td></tr>
+<tr><td><code>moonraker_print_pause</code></td><td><code>{}</code></td><td>Pause the current print.</td></tr>
+<tr><td><code>moonraker_print_resume</code></td><td><code>{}</code></td><td>Resume the paused print.</td></tr>
+<tr><td><code>moonraker_print_cancel</code></td><td><code>{}</code></td><td>Cancel the current print. Use <code>qidi cancel --yes --filename FILE</code> for the exact-filename check.</td></tr>
+<tr><td><code>moonraker_webcams_list</code></td><td><code>{}</code></td><td>List configured cameras.</td></tr>
+<tr><td><code>moonraker_webcams_get</code></td><td><code>name</code></td><td>Read a named camera’s configuration.</td></tr>
+<tr><td><code>moonraker_gcode_help</code></td><td><code>{}</code></td><td>List available firmware G-code commands.</td></tr>
+<tr><td><code>moonraker_gcode_store</code></td><td><code>count?</code></td><td>Read recent G-code console output and command history.</td></tr>
+<tr><td><code>moonraker_gcode_script</code></td><td><code>script</code></td><td>Run G-code on the printer. This can change targets or move the machine.</td></tr>
+<tr><td><code>moonraker_emergency_stop</code></td><td><code>{}</code></td><td>Halt the printer and shut down Klipper in an emergency.</td></tr>
+<tr><td><code>moonraker_firmware_restart</code></td><td><code>{}</code></td><td>Restart Klipper and reset the printer controllers.</td></tr>
+</tbody></table></div>
+<h3 id="orca-alpha-tools">Orca Alpha tools</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><code>orca_list_profiles</code></td><td><code>search_dir?</code></td><td>List local profiles, printer bundles, and sample models.</td></tr>
+<tr><td><code>orca_slice</code></td><td><code>model, settings?, filament?, slice_plate?, extra_args?, timeout?</code></td><td>Slice locally into a fresh run folder. Use plate 1 for a single plate or 0 for all plates.</td></tr>
+<tr><td><code>orca_analyze_gcode</code></td><td><code>path</code></td><td>Read slicer, time, layer, and filament metadata from a G-code file.</td></tr>
+</tbody></table></div>
+<p>For <code>orca_slice</code>, use <code>machine.json;process.json</code> in <code>settings</code> and a filament JSON path in <code>filament</code>. The <code>timeout</code> is in seconds. The bridge passes <code>extra_args</code> as CLI arguments.</p>
+<h3 id="offline-tests">Offline tests</h3>
+<ul><li><code>test_auto_slice.py</code> covers the audit and support tiers with fixtures and mocked transfers.</li>
+<li><code>test_init_grip_project.py</code> creates temporary project folders for import and isolation checks.</li>
+<li><code>test_qidi.py</code> exercises command parsing, run selection, history, previews, and printer controls with mocked printer and macOS calls.</li></ul>
+<div class="snippet"><div class="snippet-bar"><span>Run the three test suites</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>cd '/Users/aaron/Documents/QIDI Max4/tools'
+/opt/homebrew/bin/python3 -B -m unittest -v test_auto_slice test_init_grip_project test_qidi</code></pre></div>
 </section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>
@@ -412,7 +496,7 @@ bed_type = &quot;Textured PEI Plate&quot;</code></pre></div>
 <li><code>/Users/aaron/Documents/QIDI Max4/START-HERE.md</code> indexes the workspace and its guides.</li></ul>
 </section></main>
 </div>
-<footer><div class="shell"><a href="README.md">Markdown version</a></div></footer>
+<footer><div class="shell"><a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/README.md">Tools README on GitHub</a></div></footer>
 <div id="copy-status" class="sr-only" role="status" aria-live="polite"></div>
 <script>
 const notice = document.querySelector('#copy-status');
