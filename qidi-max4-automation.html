@@ -877,7 +877,7 @@ process_preset = "sliced/profiles/process-review.json"</code></pre></div>
 <p>Use <strong>Preview → Line Type</strong> with <strong>Support</strong> and <strong>Support interface</strong> visible in both views. Compare the same feature from the same viewing angle. Use the same layer height when the orientation matches. Check whether the revised branches can be reached and removed and whether the affected overhang still has enough backing. Use the <a href="#support-compare-json">JSON comparison command</a> to check which audit results and settings changed.</p>
 <h3 id="support-compare-json">5. Compare the audit and effective settings</h3>
 <p>Paste this in the same iTerm session to use <code>before_tier</code> and <code>after_target</code> from the <a href="#support-compare-previews">preview commands</a>. In a fresh session, replace the example paths in the first three lines. An <code>auto-*</code> folder uses its recorded accepted tier. To inspect an individual attempt, including a rejected one, give its full <code>tier-*</code> path.</p>
-<p>The output names the two selected tiers and lists changed JSON values. Read <code>-</code> as the original, <code>+</code> as the rerun, and <code>(missing)</code> as a key absent from that file. Start with <code>status</code>, <code>max_unsupported_gap_mm</code>, and <code>lost_branch_warnings</code> in the audit. Check the effective settings for the Orca values that changed. Changes under <code>hashes</code> reflect changes to the saved artifact bytes.</p>
+<p>The output names the two selected tiers and lists changed JSON values. Read <code>-</code> as the original, <code>+</code> as the rerun, and <code>(missing)</code> as a key absent from that file. Start with <code>status</code>, <code>max_unsupported_gap_mm</code>, and <code>lost_branch_warnings</code> in the audit. Check the effective settings for the Orca values that changed. Changes under <code>hashes</code> reflect changes to the saved artifact bytes. See the <a href="#support-compare-example">worked example and Orca checks</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Compare the two saved runs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B - \
   "${before_tier:-/path/to/auto-BEFORE/tier-2-organic_on_model}" \
   "${after_target:-/path/to/auto-AFTER}" &lt;&lt;'PYTHON'
@@ -941,6 +941,38 @@ for filename in ("audit.json", "effective-settings.json"):
 raise SystemExit(incomplete)
 PYTHON</code></pre></div>
 <p>If a file is missing, such as when Orca failed before exporting effective settings, the command reports the missing file and compares the other pair.</p>
+<h4 id="support-compare-example">Worked example and Orca checks</h4>
+<p>These fictional runs show selected changes from the comparison. Both paths point to the same support tier in different runs.</p>
+<div class="snippet"><div class="snippet-bar"><span>Example output excerpt</span></div><pre tabindex="0"><code>Original: /path/to/auto-BEFORE/tier-2-organic_on_model
+Rerun:    /path/to/auto-AFTER/tier-2-organic_on_model
+
+audit.json
+lost_branch_warnings
+  - 4
+  + 1
+max_unsupported_gap_mm
+  - 18.4
+  + 9.6
+status
+  - "rejected"
+  + "accepted"
+worst_gap.start_sample_xy_mm
+  - [112.4, 96.8]
+  + [119.6, 105.2]
+worst_gap.z_mm
+  - 16.4
+  + 20.6
+
+effective-settings.json
+support_object_xy_distance
+  - "0.3"
+  + "0.4"</code></pre></div>
+<ul>
+<li><strong>Better overhang backing and fewer warnings.</strong> The longest measured unsupported overhang-wall span dropped from 18.4 to 9.6 mm, and the log counted one possible lost branch warning instead of four. The rerun passed both audit limits, 15.0 mm and three warnings.</li>
+<li><strong>More nominal side clearance.</strong> Orca applied a 0.4 mm support-to-wall gap instead of 0.3 mm. This gives the supports more planned clearance beside the wall. The settings change alone cannot tell you which edit shortened the measured span or whether the support will come out. <a href="https://www.orcaslicer.com/wiki/print_settings/support/support_settings_advanced#supportobject-xy-distance">OrcaSlicer’s XY distance setting</a>.</li>
+</ul>
+<p><strong>In Orca, open the two saved previews.</strong> In <strong>Preview → Line Type</strong>, show <strong>Support</strong> and <strong>Support interface</strong>. Use each run’s <code>worst_gap.z_mm</code> and <code>worst_gap.start_sample_xy_mm</code> to find the measured span. In this example the worst location moved. Check that the original problem area now has backing where it needs it, then inspect the rerun’s worst area for a long stretch without backing. If you rotated the part, find the same feature by its shape because the coordinates can move.</p>
+<p>With the final walls visible, check that a tool can reach each internal branch and that the branch or its pieces can fit through the narrowest opening. Look for interface patches caught behind lips and branches enclosed by later layers. If the rerun still traps support or leaves the affected overhang poorly backed, revise it again before printing. See the <a href="#internal-support-review">removal path checklist</a>.</p>
 </section>
 <section aria-labelledby="files-from-a-run"><h2 id="files-from-a-run">Files from a run</h2>
 <p>Look in <code>print-runs/auto-*/</code> beside the job TOML. Each attempted tier has its own subdirectory. Completed runs record the result at the top level. <a href="#support-compare-json">Compare the audit and effective settings across two runs</a>.</p>
