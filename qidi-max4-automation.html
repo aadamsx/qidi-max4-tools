@@ -757,12 +757,12 @@ PYTHON</code></pre></div>
 <p>Replace the example STL path with yours. Quote the path if it contains spaces. Each invocation takes one mesh.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect nine exact heights in one STL</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
   "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" \
-  '/path/to/demo block.stl' --z-list '5,15,25,35,45,49.4,55,65,75'</code></pre></div>
+  '/path/to/demo block.stl' --z-list '5,15,25,35,45,47.5,55,65,75'</code></pre></div>
 <p>When inspecting several STLs, run the zsh example from their folder. A wildcard handed directly to the script can expand to several positional arguments.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect every STL in the current folder (zsh)</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>for mesh in ./*.stl(N); do
   "$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
     "$HOME/Documents/QIDI Max4/tools/mesh_audit.py" "$mesh" \
-    --z-list '5,15,25,35,45,49.4,55,65,75'
+    --z-list '5,15,25,35,45,47.5,55,65,75'
 done</code></pre></div>
 <p>Use a range for evenly spaced samples. Pick a new <code>.json</code> report path separate from the source mesh. The script creates missing parent folders and can overwrite an existing file at the output path, including the input STL.</p>
 <div class="snippet"><div class="snippet-bar"><span>Use a regular range and save the JSON report</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>"$HOME/Documents/QIDI Max4/tools/modeling-venv/bin/python" -B \
@@ -774,7 +774,7 @@ done</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Example output excerpt</span></div><pre tabindex="0"><code>File: demo block.stl | watertight=True | faces=12
 Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
   Z= 35.00 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | midY(6.0) Xspan=20.0mm
-  Z= 49.40 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1
+  Z= 47.50 mm: X[  0.00,  20.00] (span 20.00) | Y[  0.00,  12.00] (span 12.00) | ent=1
   Z= 75.00 mm: no section</code></pre></div>
 <ul>
 <li><strong>Mesh.</strong> <code>File:</code> shows the basename, watertightness, and loaded triangle count. <code>Bounds XYZ:</code> shows size as max minus min on each axis, followed by both absolute XYZ corners.</li>
@@ -801,8 +801,6 @@ Bounds XYZ: [20.0, 12.0, 70.0] mm | min=[0.0, 0.0, 0.0] | max=[20.0, 12.0, 70.0]
 <tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
 </tbody></table></div>
 <p>An STL audit describes the source geometry. After slicing, use the <a href="#support-tiers-and-audit">G-code audit</a> for overhang backing and Orca’s Preview for support placement.</p>
-<h3 id="mesh-reinforcement-proposal">Proposed reinforcement workflow</h3>
-<p>Keep any geometry editing in a separate <code>mesh_reinforce.py</code> tool. A reproducible job needs the operation, an explicit model-space box or plane, and the dimensions that define the change. Specify whether a box is material to add or a region to edit. For a plane, record its origin, normal, the side affected, and the extent of the operation. Save a new mesh and a report with the exact parameters and input/output hashes. Run the same Z list on both meshes to compare the geometry.</p>
 </section>
 <section aria-labelledby="local-workflow"><h2 id="local-workflow">Local workflow</h2>
 <h3>1. Choose a job TOML</h3>
