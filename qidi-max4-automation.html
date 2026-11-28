@@ -91,6 +91,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <nav aria-label="On this page"><ul><li><a href="#project-initializer">From model to print</a></li>
 <li><a href="#tool-inventory">Tool inventory</a></li>
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
+<li><a href="#command-examples">Command examples</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
@@ -343,39 +344,116 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>qidi resume</code></td><td>Resume a paused print and verify the printing state.</td></tr>
 <tr><td><code>qidi cancel --yes --filename FILE</code></td><td>Cancel the named active print after checking its exact filename.</td></tr>
 </tbody></table></div>
-<h3>Check the printer</h3>
-<p><code>status</code> shows printer and job state, active filename, progress, elapsed time, filament used, actual and target temperatures for the nozzle and bed, and speed and flow as percentages. <code>ping</code> checks the configured Moonraker <code>/server/info</code> endpoint with an eight-second total timeout.</p>
-<p>When the QIDI Box is enabled, <code>status</code> also shows <code>Box active</code>, <code>Auto-refill</code> as <code>ON</code> or <code>OFF</code> from <code>save_variables.variables.auto_reload_detect</code>, and <code>Backup slots</code> with the matching inserted slots or <code>(none matching)</code>.</p>
-<div class="snippet"><div class="snippet-bar"><span>iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi ping
-qidi status</code></pre></div>
-<h3>Set QIDI Box Auto-Refill</h3>
-<p>Use <code>qidi refill on</code> to enable Auto-Refill or <code>qidi refill off</code> to disable it. The command writes <code>auto_reload_detect</code> with Klipper’s <code>SAVE_VARIABLE</code>, verifies the setting by reading it back, and lists matching <code>Backup slots</code>.</p>
-<h3>Review print history</h3>
-<p><code>history</code> reports the current or last Klipper job, Moonraker’s recorded jobs, and recent local <code>print-runs/</code> folders. Recorded jobs show start and end times, status, elapsed time, filament used, and layer count when available. <code>--limit N</code> defaults to ten entries per list. <code>--files</code> adds uploaded G-code from <code>gcodes</code> and the local G-code paths. Use <code>--project NAME</code> to narrow the local results to one project. Local runs and any available printer records still appear when a Moonraker query fails.</p>
-<div class="snippet"><div class="snippet-bar"><span>History and G-code files</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi history --limit 10 --files</code></pre></div>
-<h3>Slice, audit, and preview</h3>
-<p>Pass a job TOML with <code>--config PATH</code> or select the project directory name with <code>--project NAME</code>. With a selected project, <code>slice</code> uses its <code>max4-auto-slice.toml</code> if you omit <code>--config</code>. By default, slicing and auditing stay local.</p>
-<div class="snippet"><div class="snippet-bar"><span>Slice the test tag</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --config '/Users/aaron/Documents/QIDI Max4/projects/001-first-test-tag/max4-print.toml'</code></pre></div>
-<p><code>audit</code>, <code>preview</code>, and <code>upload</code> accept a tier path or its parent <code>auto-*</code> run. Supply <code>--project NAME</code> to select its latest recorded passing tier when omitting the path. <code>audit</code> reports the G-code and log measurements. <code>preview</code> extracts the plate and top PNGs into a new directory under <code>/tmp/</code> and opens them in Preview. Add <code>--orca</code> to open the saved 3MF in OrcaSlicer.</p>
-<div class="snippet"><div class="snippet-bar"><span>Review the test-tag run</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi audit --project 001-first-test-tag
-qidi preview --project 001-first-test-tag
-qidi preview --project 001-first-test-tag --orca</code></pre></div>
-<h3>Upload or start</h3>
-<p><code>upload</code> rechecks the saved audit and verifies the uploaded bytes. The default operation ends at upload. <code>slice --print</code> and <code>upload --print</code> explicitly request a start after the audit and verified upload. The runner checks that the printer is idle and ready before sending the start request.</p>
-<div class="snippet"><div class="snippet-bar"><span>Upload the test tag</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project 001-first-test-tag</code></pre></div>
-<p>Add <code>--require-refill</code> to <code>qidi upload</code> to require an enabled QIDI Box, Auto-Refill <code>ON</code>, and another inserted slot matching the active spool’s recorded filament, color, and vendor. If the check fails, the command stops before upload or print start, including with <code>--print</code>.</p>
-<div class="snippet"><div class="snippet-bar"><span>Upload with an Auto-Refill check</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project 001-first-test-tag --require-refill</code></pre></div>
-<h3>Control the active job</h3>
-<ul>
-<li><code>qidi tune --temp C --speed PCT --bed C --flow PCT</code> sets and verifies the supplied overrides against Klipper’s readback. Use one or more flags. Temperatures are in Celsius. Speed and flow are percentages.</li>
-<li><code>qidi pause</code> pauses the active job. <code>qidi resume</code> resumes a paused job.</li>
-<li><code>qidi cancel --yes --filename 'EXACT_FILENAME.gcode'</code> cancels a job only when its active filename matches. Get the exact filename from <code>qidi status</code>.</li>
-</ul>
+<p>See <a href="#command-examples">copy and paste command examples</a> for when to use each command.</p>
 <div class="snippet"><div class="snippet-bar"><span>Command help</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi --help
 qidi tune --help</code></pre></div>
 </section>
+<section aria-labelledby="command-examples"><h2 id="command-examples">Copy and paste command examples</h2>
+<p>Copy one block at a time into iTerm. Use <code>demo-bracket</code> if you create that project with the initializer example, or replace it with your own project folder name. Adjust file paths to match your inputs.</p>
+<p><a href="#qidi-examples">QIDI subcommands</a> · <a href="#standalone-examples">Standalone scripts</a> · <a href="#offline-test-examples">Offline tests</a></p>
+<h3 id="qidi-examples">QIDI subcommands</h3>
+<p>Set up the <a href="#qidi-cli">iTerm alias</a> first. The <a href="#qidi-command-reference">command reference</a> lists every option.</p>
+<h4 id="example-qidi-status"><code>qidi status</code></h4>
+<p>Use before starting or controlling a job, or to check the active filename, progress, elapsed time, and filament used. It also shows nozzle and bed actual and target temperatures, speed, and flow. When the QIDI Box is enabled, check <code>Box active</code>, <code>Auto-refill</code> (<code>ON</code> or <code>OFF</code> from <code>save_variables.variables.auto_reload_detect</code>), and <code>Backup slots</code> for matching inserted spools or <code>(none matching)</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the printer state</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status</code></pre></div>
+<h4 id="example-qidi-ping"><code>qidi ping</code></h4>
+<p>Use when a printer command cannot connect. This checks whether the configured Moonraker <code>/server/info</code> endpoint responds within eight seconds. Use <code>qidi status</code> to check job readiness.</p>
+<div class="snippet"><div class="snippet-bar"><span>Check the Moonraker connection</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi ping</code></pre></div>
+<h4 id="example-qidi-history"><code>qidi history</code></h4>
+<p>Use to identify the current or last job, find a past job’s duration and filament use, or locate saved G-code. Moonraker history includes timestamps, job state, and layer count when available. This shows up to five entries per list. <code>--project</code> limits the local runs, and <code>--files</code> adds uploaded and local G-code paths. Local runs still appear if Moonraker is unavailable.</p>
+<div class="snippet"><div class="snippet-bar"><span>Find recent jobs and their files</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi history --project demo-bracket --limit 5 --files</code></pre></div>
+<h4 id="example-qidi-slice"><code>qidi slice</code></h4>
+<p>Use after preparing the model and flattened presets. This reads the project’s <code>max4-auto-slice.toml</code>, slices plate 1 with its saved placement, and tries support tiers until one passes. The example stays local. Select a different recipe with <code>--config PATH</code>. The optional <code>--print</code> requests a verified upload and start.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice and audit one plate locally</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --project demo-bracket</code></pre></div>
+<h4 id="example-qidi-audit"><code>qidi audit</code></h4>
+<p>Use to diagnose unsupported overhangs or lost support branches in a saved slice. This reads the G-code and Orca logs for the project’s latest passing tier and reports JSON metrics. Pass a specific run or tier directory to inspect an earlier slice.</p>
+<div class="snippet"><div class="snippet-bar"><span>Audit the latest passing slice</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi audit --project demo-bracket</code></pre></div>
+<h4 id="example-qidi-preview"><code>qidi preview</code></h4>
+<p>Use before uploading to check part placement. The first command extracts the plate and top PNGs to a temporary directory and opens them in macOS Preview. Use the Orca command to open the saved 3MF and inspect individual layers and toolpaths.</p>
+<div class="snippet"><div class="snippet-bar"><span>Open the saved plate images</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi preview --project demo-bracket</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Inspect the 3MF in OrcaSlicer</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi preview --project demo-bracket --orca</code></pre></div>
+<h4 id="example-qidi-upload"><code>qidi upload</code></h4>
+<p>Use the first command to stage a reviewed slice on the printer for later. The runner re-audits the passing tier and verifies the uploaded bytes. Choose a start command after checking that the Max4 is idle, the plate is clear and seated, and the intended material is loaded. The runner also checks the printer’s live readiness before requesting a start. Add <code>--require-refill</code> for a job that depends on a backup spool. With that flag, both upload and start are blocked unless the QIDI Box is enabled, Auto-Refill is on, and another inserted slot matches the active spool’s filament, color, and vendor.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload for later</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project demo-bracket</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Upload and start the reviewed slice</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project demo-bracket --print</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Upload and start with matching backup filament required</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project demo-bracket --print --require-refill</code></pre></div>
+<h4 id="example-qidi-tune"><code>qidi tune</code></h4>
+<p>Use to adjust a live print, for example to watch an overhang layer at 90% of the programmed speed. Klipper must be ready, and the command reads back each supplied value. <code>--speed</code> and <code>--flow</code> take percentages. <code>--temp</code> and <code>--bed</code> take degrees Celsius.</p>
+<div class="snippet"><div class="snippet-bar"><span>Set the live speed factor to 90%</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi tune --speed 90</code></pre></div>
+<h4 id="example-qidi-refill"><code>qidi refill</code></h4>
+<p>Use when you want to control whether the enabled QIDI Box can switch to a matching backup spool on runout. Choose the command for the state you want. It writes <code>auto_reload_detect</code> with Klipper’s <code>SAVE_VARIABLE</code>, then verifies the readback and lists matching <code>Backup slots</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Enable Auto-Refill</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi refill on</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Disable Auto-Refill</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi refill off</code></pre></div>
+<h4 id="example-qidi-pause"><code>qidi pause</code></h4>
+<p>Use to suspend a running print while you check a suspected problem and want to preserve the job for possible resumption. The command verifies the paused state.</p>
+<div class="snippet"><div class="snippet-bar"><span>Pause the active print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi pause</code></pre></div>
+<h4 id="example-qidi-resume"><code>qidi resume</code></h4>
+<p>Use after you’ve resolved the reason for pausing and confirmed that the same job is ready to continue. The command verifies the printing state.</p>
+<div class="snippet"><div class="snippet-bar"><span>Resume the paused print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
+<h4 id="example-qidi-cancel"><code>qidi cancel</code></h4>
+<p>Use only after you’ve decided to end the active job. Replace <code>EXACT_FILENAME.gcode</code> with the full filename shown by <code>qidi status</code>. The command checks the name against the active job before cancelling it.</p>
+<div class="snippet"><div class="snippet-bar"><span>Cancel the named job</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi cancel --yes --filename 'EXACT_FILENAME.gcode'</code></pre></div>
+<h3 id="standalone-examples">Standalone scripts</h3>
+<p>These commands use the tools under <code>~/Documents/QIDI Max4/tools/</code>. For commands that take a slice tier, replace <code>/path/to/SLICE_TIER</code> with the full path to the <code>tier-*</code> folder containing <code>sliced/plate_1.gcode</code>. The slicer prints the run folder, and <code>result.json</code> records its accepted tier.</p>
+<h4 id="example-init-grip-project"><code>init_grip_project.py</code></h4>
+<p>Use to initialize a new project once you have one STL or arranged Orca 3MF and one flattened machine, process, and filament preset. Put them in the source folder and choose an unused project name. This copies the inputs and writes <code>max4-auto-slice.toml</code>. See <a href="#initialize-project">the initialization walkthrough</a> for individual file overrides.</p>
+<div class="snippet"><div class="snippet-bar"><span>Initialize a project from a folder of prepared inputs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/init_grip_project.py" \
+  --project demo-bracket --source-dir "$HOME/Downloads/demo-bracket" \
+  --bed-type 'Textured PEI Plate'</code></pre></div>
+<h4 id="example-auto-slice"><code>auto_slice.py</code></h4>
+<p>Use when calling the support-tier runner directly, for example from a script that already knows the recipe path. It saves a new run with a preview, G-code, and audit reports. The <a href="#job-utilities">script arguments</a> also cover rechecking and uploading a saved attempt.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run the local slice and audit directly</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/auto_slice.py" \
+  --config "$HOME/Documents/QIDI Max4/projects/demo-bracket/max4-auto-slice.toml"</code></pre></div>
+<h4 id="example-audit-gcode"><code>audit_gcode.py</code></h4>
+<p>Use to get a JSON report from a specific saved tier for comparison or troubleshooting. Give it the directory containing both Orca CLI logs and <code>sliced/plate_1.gcode</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the full-slice metrics</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/audit_gcode.py" \
+  '/path/to/SLICE_TIER'</code></pre></div>
+<h4 id="example-audit-tree-support"><code>audit_tree_support.py</code></h4>
+<p>Use when you’ve found a questionable tree-supported overhang on a particular part. Replace <code>OBJECT_LABEL</code> with the exact <code>EXCLUDE_OBJECT_START NAME=</code> label in the G-code. Replace the example Z heights with the actual layer heights in millimeters to measure direct backing there.</p>
+<div class="snippet"><div class="snippet-bar"><span>Check tree support at two layer heights</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/audit_tree_support.py" \
+  '/path/to/SLICE_TIER' --part 'OBJECT_LABEL' --z 4.20 4.40</code></pre></div>
+<h4 id="example-print-max4"><code>print_max4.py</code></h4>
+<p>Use for a legacy job recipe or to slice several separate STLs on one plate. Append their file paths to override the recipe’s source list. Keep <code>--slice-only</code> for a local run. The default job mode uploads, and <code>--start</code> requires interactive confirmation.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice a legacy job locally</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/print_max4.py" \
+  --config "$HOME/Documents/QIDI Max4/projects/demo-bracket/max4-auto-slice.toml" --slice-only</code></pre></div>
+<h4 id="example-slice-max4"><code>slice_max4.py</code></h4>
+<p>Use to auto-arrange and slice an STL, STEP, or 3MF with stock Max4 0.4 mm profiles when Orca ships the unpacked <code>Qidi.json</code> bundle. Choose a fresh output folder for a new slice. For the current Mac app with <code>Qidi.opc</code>, use the <a href="#project-initializer">saved-preset workflow</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice with stock presets on a compatible Orca installation</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/slice_max4.py" \
+  "$HOME/Documents/QIDI Max4/projects/demo-bracket/demo-bracket.stl" \
+  --output-dir "$HOME/Documents/QIDI Max4/projects/demo-bracket/sliced/stock-check" \
+  --bed-type 'Textured PEI Plate'</code></pre></div>
+<h4 id="example-printer-mcp"><code>printer_mcp.py</code></h4>
+<p>Use when you need specific Moonraker fields in JSON or need to invoke an enabled tool directly. This read-only query returns the job state and filename. See the <a href="#moonraker-tools">Moonraker tool list</a> for the other calls and their arguments.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read two fields from Moonraker</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_objects_query '{"objects":{"print_stats":["state","filename"]}}'</code></pre></div>
+<h4 id="example-orca-alpha-cli"><code>orca_alpha_cli.py</code></h4>
+<p>Use when looking up or running CLI flags against the separate Orca Alpha installation. The wrapper adds the isolated Alpha data directory automatically.</p>
+<div class="snippet"><div class="snippet-bar"><span>Show Orca Alpha CLI options</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/orca_alpha_cli.py" --help</code></pre></div>
+<h4 id="example-orca-alpha-mcp"><code>orca_alpha_mcp.py</code></h4>
+<p>Use to find profiles, slice locally, or read G-code metadata through the configured Alpha bridge. This example finds profiles. Use <code>list</code> to discover the argument schemas or see the <a href="#orca-alpha-tools">Alpha tool list</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>List the profiles available to Orca Alpha</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/orca_alpha_mcp.py" orca_list_profiles</code></pre></div>
+<h4 id="example-solidcraft-mcp"><code>solidcraft_mcp.py</code></h4>
+<p>Use as the stdio MCP launch command when a client needs to connect to the SolidCraft desktop document. It opens SolidCraft if its control port is closed. When you launch it directly, the terminal waits for MCP input.</p>
+<div class="snippet"><div class="snippet-bar"><span>Launch the SolidCraft MCP server</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/solidcraft_mcp.py"</code></pre></div>
+<h4 id="example-qidi-script"><code>qidi.py</code></h4>
+<p>Use when the <code>qidi</code> alias is unavailable, such as in a shell script. Pass the same subcommand and arguments to Python.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read printer status without a shell alias</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/qidi.py" status</code></pre></div>
+<h3 id="offline-test-examples">Offline tests</h3>
+<h4 id="example-test-init-grip-project"><code>test_init_grip_project.py</code></h4>
+<p>Use after changing input discovery, flattened preset validation, or TOML generation. The suite creates temporary project folders.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run this test suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  /opt/homebrew/bin/python3 -B -m unittest -v test_init_grip_project)</code></pre></div>
+<h4 id="example-test-auto-slice"><code>test_auto_slice.py</code></h4>
+<p>Use after changing the audit, support tiers, or upload verification. The suite uses synthetic G-code and mocked transfers.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run this test suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  /opt/homebrew/bin/python3 -B -m unittest -v test_auto_slice)</code></pre></div>
+<h4 id="example-test-qidi"><code>test_qidi.py</code></h4>
+<p>Use after changing command parsing, run selection, previews, history, or printer controls. The suite mocks printer calls and app launches.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run this test suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  /opt/homebrew/bin/python3 -B -m unittest -v test_qidi)</code></pre></div>
+</section>
 <section aria-labelledby="direct-tools"><h2 id="direct-tools">Standalone tools and integrations</h2>
-<p>Run the script forms below from the workspace’s <code>tools/</code> directory with <code>/opt/homebrew/bin/python3</code>. Replace uppercase path and name placeholders with your own values.</p>
+<p>Use the <a href="#standalone-examples">copy and paste script examples</a> to get started. The tables below list the full argument forms.</p>
 <h3 id="job-utilities">Project setup, slicing, and audits</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>init_grip_project.py [--project NAME] [--source-dir DIR] [--bed-type TYPE] [--mesh PATH] [--printer-json PATH] [--process-json PATH] [--filament-json PATH]</code></td><td>Write a starter TOML and copy the resolved inputs into a new project. The <a href="#initialize-project">initialization walkthrough</a> lists all defaults and missing-input behavior.</td></tr>
@@ -396,9 +474,6 @@ qidi tune --help</code></pre></div>
 <tr><td><code>orca_alpha_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke one tool in the configured <code>orcaslicer_alpha</code> allowlist. Arguments default to <code>{}</code>. Use a JSON arguments file for larger objects.</td></tr>
 <tr><td><code>solidcraft_mcp.py</code></td><td>Launch the installed SolidCraft app if its control port is closed. Connect MCP to <code>127.0.0.1:7878</code> with the local QIDI workspace as the allowed file path. This is the desktop MCP server entry point.</td></tr>
 </tbody></table></div>
-<div class="snippet"><div class="snippet-bar"><span>Read the current job and list Alpha schemas</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>cd '/Users/aaron/Documents/QIDI Max4/tools'
-/opt/homebrew/bin/python3 -B printer_mcp.py moonraker_objects_query '{"objects":{"print_stats":["state","filename"]}}'
-/opt/homebrew/bin/python3 -B orca_alpha_mcp.py list</code></pre></div>
 <h3 id="moonraker-tools">QIDI Moonraker tools</h3>
 <p>These 22 tools are enabled in the workspace’s QIDI bridge. A question mark marks an optional JSON field. Pass <code>{}</code> for a tool with no arguments.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
