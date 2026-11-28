@@ -158,6 +158,71 @@ class MeshAuditTests(unittest.TestCase):
         })
         self.assertEqual(report["compare"]["z_slice_deltas"][0]["x_span_delta_mm"], 0)
 
+    def test_compare_distinguishes_islands_from_holes_with_same_loop_count(self):
+        trimesh = mesh_audit.trimesh
+        ring = self.root / "ring.stl"
+        trimesh.creation.annulus(r_min=2, r_max=4, height=6).export(ring)
+        separate = self.root / "separate.stl"
+        left = trimesh.creation.box(extents=[2, 2, 6])
+        right = left.copy()
+        left.apply_translation([-2, 0, 0])
+        right.apply_translation([2, 0, 0])
+        trimesh.util.concatenate([left, right]).export(separate)
+        report_path = self.root / "topology-comparison.json"
+
+        code, stdout, stderr = self.run_main(
+            ring, "--compare", separate, "--z-list", "0,4", "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("islands=1", stdout)
+        self.assertIn("holes=1", stdout)
+        self.assertIn("islands=2", stdout)
+        self.assertIn("holes=0", stdout)
+        report = json.loads(report_path.read_bytes())
+        compared = report["compare"]
+        fields = ("closed_loops", "islands", "holes")
+        self.assertEqual(tuple(report["z_slices"][0][key] for key in fields), (2, 1, 1))
+        self.assertEqual(tuple(compared["z_slices"][0][key] for key in fields), (2, 2, 0))
+        self.assertEqual(report["z_slices"][1], {"z_mm": 4, "present": False})
+        self.assertEqual(compared["z_slices"][1], {"z_mm": 4, "present": False})
+        self.assertEqual(
+            [tuple(row[f"{key}_delta"] for key in fields) for row in compared["z_slice_deltas"]],
+            [(0, 1, -1), (None, None, None)],
+        )
+
+    def test_nested_solid_inside_hole_is_a_separate_island(self):
+        trimesh = mesh_audit.trimesh
+        nested = self.root / "nested.stl"
+        ring = trimesh.creation.annulus(r_min=2, r_max=4, height=6)
+        center = trimesh.creation.box(extents=[1, 1, 2])
+        trimesh.util.concatenate([ring, center]).export(nested)
+        report_path = self.root / "nested.json"
+
+        code, _, stderr = self.run_main(nested, "--z-list", "0,2", "--json-out", report_path)
+
+        self.assertEqual((code, stderr), (0, ""))
+        slices = json.loads(report_path.read_bytes())["z_slices"]
+        self.assertEqual(
+            [(row["closed_loops"], row["islands"], row["holes"]) for row in slices],
+            [(3, 2, 1), (2, 1, 1)],
+        )
+
+    def test_crossing_closed_contours_leave_topology_unavailable(self):
+        trimesh = mesh_audit.trimesh
+        crossed = self.root / "crossed.stl"
+        # Export overlapping solids without a Boolean union to create crossing contours.
+        along_x = trimesh.creation.box(extents=[6, 2, 4])
+        along_y = trimesh.creation.box(extents=[2, 6, 4])
+        trimesh.util.concatenate([along_x, along_y]).export(crossed)
+        report_path = self.root / "crossed.json"
+
+        code, _, stderr = self.run_main(crossed, "--z-list", "0", "--json-out", report_path)
+
+        self.assertEqual((code, stderr), (0, ""))
+        (section,) = json.loads(report_path.read_bytes())["z_slices"]
+        self.assertEqual((section["closed_loops"], section["islands"], section["holes"]), (2, None, None))
+
     def test_unloadable_input_paths_are_usage_errors(self):
         missing = self.root / "missing.stl"
         empty = self.root / "empty.stl"
@@ -280,8 +345,19 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual((code, stderr), (0, ""))
         self.assertIn("watertight=False", stdout)
         report = json.loads(report_path.read_bytes())
-        self.assertTrue(report["z_slices"][0]["present"])
-        self.assertEqual(report["z_slices"][0]["closed_loops"], 0)
+        (section,) = report["z_slices"]
+        self.assertTrue(section["present"])
+        self.assertEqual((section["closed_loops"], section["islands"], section["holes"]), (0, None, None))
+
+        comparison_path = self.root / "open-comparison.json"
+        code, _, stderr = self.run_main(
+            self.source, "--compare", open_path, "--z-list", "2", "--json-out", comparison_path,
+        )
+        self.assertEqual((code, stderr), (0, ""))
+        (delta,) = json.loads(comparison_path.read_bytes())["compare"]["z_slice_deltas"]
+        self.assertEqual(delta["closed_loops_delta"], -1)
+        self.assertIsNotNone(delta["x_span_delta_mm"])
+        self.assertEqual((delta["islands_delta"], delta["holes_delta"]), (None, None))
 
         code, _, stderr = self.run_main(open_path, "--wall-thickness", "z", "2", "3")
         self.assertEqual(code, 2)

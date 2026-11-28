@@ -13,6 +13,8 @@ import trimesh
 
 AXES = "xyz"
 PROBE_TOLERANCE_MM = 1e-8
+SECTION_TOLERANCE_MM = 1e-8
+SECTION_COUNTS = ("closed_loops", "islands", "holes")
 
 
 def parse_z_list(raw: str | None, z_min: float, z_max: float, step: float) -> list[float]:
@@ -157,6 +159,85 @@ def load_mesh(path: str) -> tuple[Path, trimesh.Trimesh]:
     return source, mesh
 
 
+def boundaries_intersect(rings: list[np.ndarray]) -> bool:
+    tolerance = SECTION_TOLERANCE_MM
+    sizes = np.array([len(ring) - 1 for ring in rings])
+    starts = np.concatenate([ring[:-1] for ring in rings])
+    ends = np.concatenate([ring[1:] for ring in rings])
+    low = np.minimum(starts, ends)
+    high = np.maximum(starts, ends)
+    order = np.argsort(low[:, 0], kind="stable")
+    starts, ends, low, high = (values[order] for values in (starts, ends, low, high))
+    ring_ids = np.repeat(np.arange(len(rings)), sizes)[order]
+    edge_numbers = np.concatenate([np.arange(size) for size in sizes])[order]
+    vectors = ends - starts
+    side_tolerances = tolerance * np.linalg.norm(vectors, axis=1)
+    limits = np.searchsorted(low[:, 0], high[:, 0] + tolerance, side="right")
+
+    # Compare only overlapping edge boxes, ignoring adjacent edges of the
+    # same contour, which are expected to share a vertex.
+    for i, stop in enumerate(limits):
+        neighbors = slice(i + 1, stop)
+        separation = np.abs(edge_numbers[neighbors] - edge_numbers[i])
+        adjacent = (ring_ids[neighbors] == ring_ids[i]) & (
+            (separation == 1) | (separation == sizes[ring_ids[i]] - 1)
+        )
+        overlap = ((low[neighbors, 1] <= high[i, 1] + tolerance)
+                   & (high[neighbors, 1] >= low[i, 1] - tolerance))
+        candidates = np.flatnonzero(overlap & ~adjacent) + i + 1
+        if not len(candidates):
+            continue
+
+        # Closed segments intersect or touch when neither lies strictly on
+        # one side of the other's supporting line.
+        left = cross_2d(vectors[i], starts[candidates] - starts[i])
+        right = cross_2d(vectors[i], ends[candidates] - starts[i])
+        crosses_first = ((np.minimum(left, right) <= side_tolerances[i])
+                         & (np.maximum(left, right) >= -side_tolerances[i]))
+        left = cross_2d(vectors[candidates], starts[i] - starts[candidates])
+        right = cross_2d(vectors[candidates], ends[i] - starts[candidates])
+        crosses_second = ((np.minimum(left, right) <= side_tolerances[candidates])
+                          & (np.maximum(left, right) >= -side_tolerances[candidates]))
+        if np.any(crosses_first & crosses_second):
+            return True
+    return False
+
+
+def point_in_contour(point: np.ndarray, ring: np.ndarray) -> bool:
+    # Horizontal ray with half-open Y intervals to count a vertex only once.
+    x, y = point
+    crosses = (ring[:-1, 1] > y) != (ring[1:, 1] > y)
+    start, end = ring[:-1][crosses], ring[1:][crosses]
+    x_intersections = start[:, 0] + (y - start[:, 1]) * (end[:, 0] - start[:, 0]) / (end[:, 1] - start[:, 1])
+    return bool(np.count_nonzero(x_intersections > x) % 2)
+
+
+def count_islands_and_holes(section: trimesh.path.Path3D) -> tuple[int | None, int | None]:
+    if not section.paths or not section.is_closed:
+        return None, None
+    rings = [path[:, :2] for path in section.discrete]
+    for ring in rings:
+        if len(ring) < 4 or not np.array_equal(ring[0], ring[-1]):
+            return None, None
+        centered = ring - ring[0]
+        if np.sum(cross_2d(centered[:-1], centered[1:])) == 0:
+            return None, None
+    if boundaries_intersect(rings):
+        return None, None
+
+    minima = np.array([ring.min(axis=0) for ring in rings])
+    maxima = np.array([ring.max(axis=0) for ring in rings])
+    holes = 0
+    for index, ring in enumerate(rings):
+        encloses_bounds = np.all((minima <= minima[index]) & (maxima >= maxima[index]), axis=1)
+        encloses_bounds[index] = False
+        # With disjoint boundaries, any vertex can test ring containment.
+        # Every enclosing contour toggles whether the interior is solid.
+        depth = sum(point_in_contour(ring[0], rings[outer]) for outer in np.flatnonzero(encloses_bounds))
+        holes += depth % 2
+    return len(rings) - holes, holes
+
+
 def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: float = 2.0) -> dict:
     bounds = mesh.bounds
     extents = mesh.extents
@@ -171,11 +252,14 @@ def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: floa
         verts = sec.vertices
         smin = verts.min(axis=0)
         smax = verts.max(axis=0)
+        islands, holes = count_islands_and_holes(sec)
         entry = {
             "z_mm": z,
             "present": True,
             "entities": len(sec.entities),
             "closed_loops": len(sec.paths),
+            "islands": islands,
+            "holes": holes,
             "x_min": round(float(smin[0]), 2),
             "x_max": round(float(smax[0]), 2),
             "x_span": round(float(smax[0] - smin[0]), 2),
@@ -215,13 +299,14 @@ def compare_reports(baseline: dict, compared: dict) -> dict:
     }
     slices = []
     for before, after in zip(baseline["z_slices"], compared["z_slices"], strict=True):
-        delta = {"z_mm": before["z_mm"], "x_span_delta_mm": None,
-                 "y_span_delta_mm": None, "closed_loops_delta": None}
+        delta = {"z_mm": before["z_mm"], "x_span_delta_mm": None, "y_span_delta_mm": None}
+        for field in SECTION_COUNTS:
+            first, second = before.get(field), after.get(field)
+            delta[f"{field}_delta"] = second - first if first is not None and second is not None else None
         if before["present"] and after["present"]:
             delta.update(
                 x_span_delta_mm=round(after["x_span"] - before["x_span"], 2),
                 y_span_delta_mm=round(after["y_span"] - before["y_span"], 2),
-                closed_loops_delta=after["closed_loops"] - before["closed_loops"],
             )
         slices.append(delta)
     return dict(compared, bounds_delta_mm=bounds_delta, z_slice_deltas=slices)
@@ -233,10 +318,13 @@ def describe_section(section: dict) -> str:
     mid_y = ""
     if "mid_y_x_span_mm" in section:
         mid_y = f" | midY({section['mid_y_mm']}) Xspan={section['mid_y_x_span_mm']}mm"
+    topology = "islands and holes unavailable"
+    if section["islands"] is not None:
+        topology = f"islands={section['islands']} | holes={section['holes']}"
     return (
         f"X[{section['x_min']:6.2f}, {section['x_max']:6.2f}] (span {section['x_span']:5.2f}) "
         f"| Y[{section['y_min']:6.2f}, {section['y_max']:6.2f}] (span {section['y_span']:5.2f}) "
-        f"| ent={section['entities']} | closed_loops={section['closed_loops']}{mid_y}"
+        f"| ent={section['entities']} | closed_loops={section['closed_loops']} | {topology}{mid_y}"
     )
 
 
@@ -252,8 +340,11 @@ def print_comparison(baseline: dict, compared: dict) -> None:
         if delta["x_span_delta_mm"] is None:
             print("    Delta unavailable: both meshes must have a section at this height")
         else:
+            topology = "island and hole deltas unavailable"
+            if delta["islands_delta"] is not None:
+                topology = f"islands {delta['islands_delta']:+d} | holes {delta['holes_delta']:+d}"
             print(f"    Delta span: X {delta['x_span_delta_mm']:+g} mm, Y {delta['y_span_delta_mm']:+g} mm"
-                  f" | closed loops {delta['closed_loops_delta']:+d}")
+                  f" | closed loops {delta['closed_loops_delta']:+d} | {topology}")
 
 
 def write_report(path: Path, report: dict) -> None:
@@ -280,7 +371,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--compare", metavar="PATH",
-        help="Compare a second mesh's XYZ bounds and cross-sections at the same Z heights. "
+        help="Compare a second mesh's XYZ bounds, section spans, and contour counts at the same Z heights. "
              "Deltas are compared minus baseline. Wall and step probes use the baseline mesh.",
     )
     parser.add_argument("--z-list", help="Comma-separated finite Z heights in mm, e.g. '10,25,47.5,60'")
