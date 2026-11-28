@@ -4,8 +4,8 @@ import json
 import math
 import stat
 import sys
+from collections import defaultdict
 from fractions import Fraction
-from itertools import zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -311,6 +311,76 @@ def summarize_mesh(mesh: trimesh.Trimesh, z_values: list[float], y_band_mm: floa
     }
 
 
+def bounds_overlap(first: dict, second: dict) -> float:
+    """Return intersection over union for two reported XY bounds."""
+    width = min(first["x_max"], second["x_max"]) - max(first["x_min"], second["x_min"])
+    height = min(first["y_max"], second["y_max"]) - max(first["y_min"], second["y_min"])
+    if width <= 0 or height <= 0:
+        return 0.0
+    first_area = (first["x_max"] - first["x_min"]) * (first["y_max"] - first["y_min"])
+    second_area = (second["x_max"] - second["x_min"]) * (second["y_max"] - second["y_min"])
+    intersection = width * height
+    return intersection / (first_area + second_area - intersection)
+
+
+def unique_best_overlap(options: dict[int, list[tuple[int, float]]]) -> dict[int, int]:
+    best = {}
+    for index, choices in options.items():
+        candidate, score = max(choices, key=lambda choice: choice[1])
+        if sum(math.isclose(value, score, rel_tol=1e-12) for _, value in choices) == 1:
+            best[index] = candidate
+    return best
+
+
+def match_feature_bounds(baseline: list[dict], compared: list[dict]) -> dict:
+    candidates = {
+        (first, second): overlap
+        for first, before in enumerate(baseline, start=1)
+        for second, after in enumerate(compared, start=1)
+        if (overlap := bounds_overlap(before, after)) > 0
+    }
+    matches = {}
+    while candidates:
+        baseline_options = defaultdict(list)
+        compared_options = defaultdict(list)
+        for (first, second), overlap in candidates.items():
+            baseline_options[first].append((second, overlap))
+            compared_options[second].append((first, overlap))
+        baseline_best = unique_best_overlap(baseline_options)
+        compared_best = unique_best_overlap(compared_options)
+        # A match must be the unique best choice on both sides. Recheck the
+        # remaining candidates after removing each round's confirmed pairs.
+        reciprocal = {first: second for first, second in baseline_best.items() if compared_best.get(second) == first}
+        if not reciprocal:
+            break
+        matches.update(reciprocal)
+        assigned = set(reciprocal.values())
+        candidates = {
+            (first, second): overlap for (first, second), overlap in candidates.items()
+            if first not in reciprocal and second not in assigned
+        }
+
+    unresolved_baseline = {first for first, _ in candidates}
+    unresolved_compared = {second for _, second in candidates}
+    return {
+        "matches": [
+            {
+                "baseline_index": first,
+                "compared_index": second,
+                "bounds_delta_mm": {
+                    edge: round(compared[second - 1][edge] - value, 2) or 0.0
+                    for edge, value in baseline[first - 1].items()
+                },
+            }
+            for first, second in sorted(matches.items())
+        ],
+        "added": sorted(set(range(1, len(compared) + 1)) - set(matches.values()) - unresolved_compared),
+        "removed": sorted(set(range(1, len(baseline) + 1)) - matches.keys() - unresolved_baseline),
+        "unresolved_baseline": sorted(unresolved_baseline),
+        "unresolved_compared": sorted(unresolved_compared),
+    }
+
+
 def compare_reports(baseline: dict, compared: dict) -> dict:
     bounds_delta = {
         key: [round(after - before, 2) for before, after in zip(values, compared["bounds_mm"][key], strict=True)]
@@ -322,6 +392,14 @@ def compare_reports(baseline: dict, compared: dict) -> dict:
         for field in SECTION_COUNTS:
             first, second = before.get(field), after.get(field)
             delta[f"{field}_delta"] = second - first if first is not None and second is not None else None
+        features = {}
+        for name, field in SECTION_BOUND_FIELDS:
+            first = before[field] if before["present"] else []
+            second = after[field] if after["present"] else []
+            features[f"{name.lower()}s"] = (
+                match_feature_bounds(first, second) if first is not None and second is not None else None
+            )
+        delta["feature_matches"] = features
         if before["present"] and after["present"]:
             delta.update(
                 x_span_delta_mm=round(after["x_span"] - before["x_span"], 2),
@@ -347,8 +425,12 @@ def describe_section(section: dict) -> str:
     )
 
 
-def describe_xy_bounds(bounds: dict[str, float]) -> str:
-    return f"X[{bounds['x_min']:.2f}, {bounds['x_max']:.2f}] Y[{bounds['y_min']:.2f}, {bounds['y_max']:.2f}]"
+def describe_xy_bounds(bounds: dict[str, float], *, signed: bool = False) -> str:
+    spec = "+.2f" if signed else ".2f"
+    return (
+        f"X[{bounds['x_min']:{spec}}, {bounds['x_max']:{spec}}] "
+        f"Y[{bounds['y_min']:{spec}}, {bounds['y_max']:{spec}}]"
+    )
 
 
 def missing_feature_bounds(section: dict, field: str) -> str:
@@ -357,21 +439,43 @@ def missing_feature_bounds(section: dict, field: str) -> str:
     return "unavailable" if section[field] is None else "none"
 
 
-def print_feature_comparison(before: dict, after: dict) -> None:
-    rows = [("XY bounds (mm)", "Baseline", "Compared")]
+def print_feature_comparison(before: dict, after: dict, features: dict) -> None:
+    rows = [("XY bounds (mm)", "Baseline", "Compared", "Delta")]
     for name, field in SECTION_BOUND_FIELDS:
         baseline_bounds = before.get(field) or []
         compared_bounds = after.get(field) or []
-        for number, (first, second) in enumerate(zip_longest(baseline_bounds, compared_bounds), start=1):
+        group = features[f"{name.lower()}s"]
+        if group is None:
+            for number, bounds in enumerate(baseline_bounds, start=1):
+                rows.append((f"{name} {number} (baseline)", describe_xy_bounds(bounds), "unavailable", "-"))
+            for number, bounds in enumerate(compared_bounds, start=1):
+                rows.append((f"{name} {number} (compared)", "unavailable", describe_xy_bounds(bounds), "-"))
+            continue
+
+        for match in group["matches"]:
+            first, second = match["baseline_index"], match["compared_index"]
             rows.append((
-                f"{name} {number}",
-                describe_xy_bounds(first) if first is not None else missing_feature_bounds(before, field),
-                describe_xy_bounds(second) if second is not None else missing_feature_bounds(after, field),
+                f"{name} {first} -> {second}",
+                describe_xy_bounds(baseline_bounds[first - 1]),
+                describe_xy_bounds(compared_bounds[second - 1]),
+                describe_xy_bounds(match["bounds_delta_mm"], signed=True),
             ))
+        for number in group["removed"]:
+            rows.append((f"{name} {number} removed", describe_xy_bounds(baseline_bounds[number - 1]),
+                         missing_feature_bounds(after, field), "-"))
+        for number in group["added"]:
+            rows.append((f"{name} {number} added", missing_feature_bounds(before, field),
+                         describe_xy_bounds(compared_bounds[number - 1]), "-"))
+        for number in group["unresolved_baseline"]:
+            rows.append((f"{name} {number} unresolved (baseline)", describe_xy_bounds(baseline_bounds[number - 1]),
+                         "unresolved", "-"))
+        for number in group["unresolved_compared"]:
+            rows.append((f"{name} {number} unresolved (compared)", "unresolved",
+                         describe_xy_bounds(compared_bounds[number - 1]), "-"))
     if len(rows) > 1:
-        baseline_width = max(len(row[1]) for row in rows)
-        for label, first, second in rows:
-            print(f"    {label:<14} | {first:<{baseline_width}} | {second}")
+        labels, baseline_width, compared_width, _ = (max(map(len, cells)) for cells in zip(*rows))
+        for label, first, second, delta in rows:
+            print(f"    {label:<{labels}} | {first:<{baseline_width}} | {second:<{compared_width}} | {delta}")
 
 
 def print_comparison(baseline: dict, compared: dict) -> None:
@@ -391,7 +495,7 @@ def print_comparison(baseline: dict, compared: dict) -> None:
                 topology = f"islands {delta['islands_delta']:+d} | holes {delta['holes_delta']:+d}"
             print(f"    Delta span: X {delta['x_span_delta_mm']:+g} mm, Y {delta['y_span_delta_mm']:+g} mm"
                   f" | closed loops {delta['closed_loops_delta']:+d} | {topology}")
-        print_feature_comparison(before, after)
+        print_feature_comparison(before, after, delta["feature_matches"])
 
 
 def write_report(path: Path, report: dict) -> None:
@@ -418,7 +522,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--compare", metavar="PATH",
-        help="Compare XYZ bounds, section spans, and island and hole counts and bounds at the same Z heights. "
+        help="Compare sections at the same Z heights and match islands and holes by XY bounds overlap. "
              "Deltas are compared minus baseline. Wall and step probes use the baseline mesh.",
     )
     parser.add_argument("--z-list", help="Comma-separated finite Z heights in mm, e.g. '10,25,47.5,60'")

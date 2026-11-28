@@ -113,7 +113,7 @@ class MeshAuditTests(unittest.TestCase):
         self.assertIn(comparison.name, stdout)
         self.assertIn("Delta [dx, dy, dz]", stdout)
         self.assertIn("no section", stdout)
-        self.assertRegex(stdout, r"(?m)^ +Island 1 +\| no section +\| X\[18\.00, 26\.00\]")
+        self.assertRegex(stdout, r"(?m)^ +Island 1 added +\| no section +\| X\[18\.00, 26\.00\]")
         report = json.loads(report_path.read_text(encoding="utf-8"))
         compared = report["compare"]
         self.assertEqual(report["source_file"], str(self.source))
@@ -147,6 +147,12 @@ class MeshAuditTests(unittest.TestCase):
             [(15, 8, -3, 1), (5, None, None, None), (15, 8, -3, 1),
              (50, -12, -5, 0), (75, None, None, None), (85, None, None, None)],
         )
+        changes_at_z = [row["feature_matches"]["islands"] for row in compared["z_slice_deltas"]]
+        self.assertEqual(changes_at_z[1]["removed"], [1])
+        self.assertEqual(changes_at_z[4]["added"], [1])
+        self.assertEqual(changes_at_z[5], {
+            "matches": [], "added": [], "removed": [], "unresolved_baseline": [], "unresolved_compared": [],
+        })
 
     def test_comparison_json_is_byte_stable_and_separates_translation_from_size(self):
         mesh = mesh_audit.trimesh.load(self.source, force="mesh")
@@ -193,15 +199,10 @@ class MeshAuditTests(unittest.TestCase):
         self.assertIn("holes=1", stdout)
         self.assertIn("islands=2", stdout)
         self.assertIn("holes=0", stdout)
-        rows = [row.strip().split("|") for row in stdout.splitlines() if row.strip().startswith(
-            ("XY bounds (mm)", "Island ", "Hole "),
-        )]
-        self.assertEqual([tuple(cell.strip() for cell in row) for row in rows], [
-            ("XY bounds (mm)", "Baseline", "Compared"),
-            ("Island 1", "X[-4.00, 4.00] Y[-4.00, 4.00]", "X[-3.00, -1.00] Y[-1.00, 1.00]"),
-            ("Island 2", "none", "X[1.00, 3.00] Y[-1.00, 1.00]"),
-            ("Hole 1", "X[-2.00, 2.00] Y[-2.00, 2.00]", "none"),
-        ])
+        self.assertIn("Island 1 unresolved (baseline)", stdout)
+        self.assertIn("Island 1 unresolved (compared)", stdout)
+        self.assertIn("Island 2 unresolved (compared)", stdout)
+        self.assertIn("Hole 1 removed", stdout)
         report = json.loads(report_path.read_bytes())
         compared = report["compare"]
         fields = ("closed_loops", "islands", "holes")
@@ -221,6 +222,106 @@ class MeshAuditTests(unittest.TestCase):
             [tuple(row[f"{key}_delta"] for key in fields) for row in compared["z_slice_deltas"]],
             [(0, 1, -1), (None, None, None)],
         )
+        groups = compared["z_slice_deltas"][0]["feature_matches"]
+        self.assertEqual(groups["islands"], {
+            "matches": [], "added": [], "removed": [], "unresolved_baseline": [1], "unresolved_compared": [1, 2],
+        })
+        self.assertEqual(groups["holes"], {
+            "matches": [], "added": [], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
+        })
+
+    def test_compare_matches_reordered_contours_and_reports_edge_deltas(self):
+        trimesh = mesh_audit.trimesh
+
+        def ring(inner, outer, x, y):
+            mesh = trimesh.creation.annulus(r_min=inner, r_max=outer, height=6)
+            return mesh.apply_translation([x, y, 0])
+
+        baseline = self.root / "baseline.stl"
+        original_box = trimesh.creation.box(extents=[6, 6, 6]).apply_translation([4, 0, 0])
+        trimesh.util.concatenate([ring(2, 4, 0, 10), original_box, ring(1, 2, -18, 5)]).export(baseline)
+        revised = self.root / "revised.stl"
+        revised_box = trimesh.creation.box(extents=[7, 5, 6]).apply_translation([-1, 0, 0])
+        trimesh.util.concatenate([ring(2.5, 4, 3, 11), revised_box, ring(1, 2, 18, 5)]).export(revised)
+        report_path = self.root / "matched.json"
+
+        code, stdout, stderr = self.run_main(
+            baseline, "--compare", revised, "--z-list", "0", "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertRegex(stdout, r"(?m)^ +Island 3 -> 1 +\|.*\| X\[-5\.50, -4\.50\] Y\[\+0\.50, -0\.50\]$")
+        self.assertIn("Island 1 removed", stdout)
+        self.assertIn("Island 3 added", stdout)
+        self.assertIn("Hole 1 removed", stdout)
+        self.assertIn("Hole 2 added", stdout)
+        report = json.loads(report_path.read_bytes())
+        (delta,) = report["compare"]["z_slice_deltas"]
+        self.assertEqual(delta["feature_matches"], {
+            "islands": {
+                "matches": [
+                    {"baseline_index": 2, "compared_index": 2,
+                     "bounds_delta_mm": {"x_min": 3, "x_max": 3, "y_min": 1, "y_max": 1}},
+                    {"baseline_index": 3, "compared_index": 1,
+                     "bounds_delta_mm": {"x_min": -5.5, "x_max": -4.5, "y_min": 0.5, "y_max": -0.5}},
+                ],
+                "added": [3], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
+            },
+            "holes": {
+                "matches": [
+                    {"baseline_index": 2, "compared_index": 1,
+                     "bounds_delta_mm": {"x_min": 2.5, "x_max": 3.5, "y_min": 0.5, "y_max": 1.5}},
+                ],
+                "added": [2], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
+            },
+        })
+
+    def test_compare_treats_touching_bounds_as_added_and_removed(self):
+        adjacent = self.root / "adjacent.stl"
+        mesh = mesh_audit.trimesh.creation.box(extents=[4, 4, 4])
+        mesh.apply_translation([22, 5, 2]).export(adjacent)
+        report_path = self.root / "touching.json"
+
+        code, _, stderr = self.run_main(
+            self.source, "--compare", adjacent, "--z-list", "2", "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        (delta,) = json.loads(report_path.read_bytes())["compare"]["z_slice_deltas"]
+        self.assertEqual(delta["feature_matches"]["islands"], {
+            "matches": [], "added": [1], "removed": [1], "unresolved_baseline": [], "unresolved_compared": [],
+        })
+
+    def test_compare_rechecks_candidates_after_accepting_a_match(self):
+        trimesh = mesh_audit.trimesh
+
+        def strip(x_min, x_max):
+            mesh = trimesh.creation.box(extents=[x_max - x_min, 10, 4])
+            return mesh.apply_translation([(x_min + x_max) / 2, 5, 0])
+
+        baseline = self.root / "original strips.stl"
+        revised = self.root / "revised strips.stl"
+        trimesh.util.concatenate([strip(0, 10), strip(12, 24)]).export(baseline)
+        trimesh.util.concatenate([strip(3, 4), strip(5, 24)]).export(revised)
+        report_path = self.root / "strips.json"
+
+        code, _, stderr = self.run_main(
+            baseline, "--compare", revised, "--z-list", "0", "--json-out", report_path,
+        )
+
+        self.assertEqual((code, stderr), (0, ""))
+        (delta,) = json.loads(report_path.read_bytes())["compare"]["z_slice_deltas"]
+        # The wider revised strip is initially the best candidate for both
+        # baseline strips. Accepting 2 -> 2 leaves 1 -> 1 available.
+        self.assertEqual(delta["feature_matches"]["islands"], {
+            "matches": [
+                {"baseline_index": 1, "compared_index": 1,
+                 "bounds_delta_mm": {"x_min": 3, "x_max": -6, "y_min": 0, "y_max": 0}},
+                {"baseline_index": 2, "compared_index": 2,
+                 "bounds_delta_mm": {"x_min": -7, "x_max": 0, "y_min": 0, "y_max": 0}},
+            ],
+            "added": [], "removed": [], "unresolved_baseline": [], "unresolved_compared": [],
+        })
 
     def test_nested_solid_inside_hole_is_a_separate_island(self):
         trimesh = mesh_audit.trimesh
@@ -414,8 +515,7 @@ class MeshAuditTests(unittest.TestCase):
             self.source, "--compare", open_path, "--z-list", "2", "--json-out", comparison_path,
         )
         self.assertEqual((code, stderr), (0, ""))
-        self.assertIn("XY bounds (mm)", stdout)
-        self.assertTrue(any("Island 1" in line and "unavailable" in line for line in stdout.splitlines()))
+        self.assertIn("unavailable", stdout)
         comparison = json.loads(comparison_path.read_bytes())["compare"]
         (compared_section,) = comparison["z_slices"]
         self.assertIsNone(compared_section["island_bounds_mm"])
@@ -424,6 +524,7 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual(delta["closed_loops_delta"], -1)
         self.assertIsNotNone(delta["x_span_delta_mm"])
         self.assertEqual((delta["islands_delta"], delta["holes_delta"]), (None, None))
+        self.assertEqual(delta["feature_matches"], {"islands": None, "holes": None})
 
         code, _, stderr = self.run_main(open_path, "--wall-thickness", "z", "2", "3")
         self.assertEqual(code, 2)
