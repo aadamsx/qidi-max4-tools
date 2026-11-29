@@ -1602,23 +1602,76 @@ Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
 </ul>
 <p><code>midY(...) Xspan</code> samples section vertices near the midpoint of the slice. The matched <code>Hole</code> row gives the bounds of the cavity contour itself.</p>
 <h3 id="mesh-ops-flush-trim-demo">Trim a block to a flush span</h3>
-<p>This in-memory example uses the entire 10 × 6 × 4 mm block as its clip box. It cuts off 2 mm from each end along X.</p>
-<div class="snippet"><div class="snippet-bar"><span>Trim both ends of a synthetic block</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+<p>Start with a 10 × 6 × 4 mm block and keep X = 2–8 mm inside the clip. The first trim uses the entire block as its clip. The second clip spans the full X and Y bounds with Z limited to 0–2 mm. The demo exports the original block and the lower-half trim for comparison.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run both trims and compare the lower-half trim</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
   set -e
-  cd "$HOME/Documents/QIDI Max4/tools"
-  ./modeling-venv/bin/python -B - &lt;&lt;'PY_TRIM'
-from mesh_ops import flush_trim_axis, make_box
+  cd &quot;$HOME/Documents/QIDI Max4/tools&quot;
+  demo=$(mktemp -d /tmp/qidi-mesh-flush-trim.XXXXXXXX)
+  python=./modeling-venv/bin/python
+  &quot;$python&quot; -B - &quot;$demo&quot; &lt;&lt;&#x27;PY_TRIM&#x27;
+from pathlib import Path
+import sys
 
+from mesh_ops import export_and_validate, flush_trim_axis, make_box
+
+out = Path(sys.argv[1])
 bounds = ((0, 0, 0), (10, 6, 4))
 block = make_box(*bounds)
-trimmed = flush_trim_axis(block, "x", (2, 8), bounds)
-print(f"Before X bounds in mm: {block.bounds[:, 0].tolist()}")
-print(f"After X bounds in mm: {trimmed.bounds[:, 0].tolist()}")
-print(f"Volume: {trimmed.volume:g} mm³")
-print(f"Watertight: {trimmed.is_watertight}. Bodies: {trimmed.body_count}.")
+trimmed = flush_trim_axis(block, &quot;x&quot;, (2, 8), bounds)
+print(&quot;Full-box trim&quot;)
+print(f&quot;Before X bounds in mm: {block.bounds[:, 0].tolist()}&quot;)
+print(f&quot;After X bounds in mm: {trimmed.bounds[:, 0].tolist()}&quot;)
+print(f&quot;Volume: {trimmed.volume:g} mm³&quot;)
+print(f&quot;Watertight: {trimmed.is_watertight}. Bodies: {trimmed.body_count}.&quot;)
+
+baseline = out / &quot;original-block.stl&quot;
+export_and_validate(block, baseline)
+local_clip = ((0, 0, 0), (10, 6, 2))
+local = flush_trim_axis(block, &quot;x&quot;, (2, 8), local_clip)
+report = export_and_validate(local, out / &quot;local-trim.stl&quot;, baseline)
+print(&quot;Lower-half trim&quot;)
+print(f&quot;Overall X bounds in mm: {local.bounds[:, 0].tolist()}&quot;)
+print(f&quot;Volume: {report[&#x27;volume_mm3&#x27;]:g} mm³ (change {report[&#x27;volume_delta_mm3&#x27;]:+g} mm³)&quot;)
+print(f&quot;Watertight: {report[&#x27;watertight&#x27;]}. Bodies: {report[&#x27;body_count&#x27;]}.&quot;)
 PY_TRIM
+  &quot;$python&quot; -B mesh_audit.py &quot;$demo/original-block.stl&quot; \
+    --compare &quot;$demo/local-trim.stl&quot; --z-list 1,3
+  printf &#x27;Demo STLs saved in %s\n&#x27; &quot;$demo&quot;
 )</code></pre></div>
-<p>The original X bounds remain 0–10 mm. The result spans X = 2–8 mm, has a volume of 144 mm³, and is one watertight body.</p>
+<h3 id="mesh-ops-flush-trim-output">Read the flush trim results</h3>
+<p>In the captured comparison, <code>Baseline</code> is the original block and <code>Compared</code> is the lower-half trim.</p>
+<ul>
+<li><strong>Inside the clip at Z = 1 mm.</strong> X narrows from 0–10 mm to 2–8 mm. The <code>Island 1 -&gt; 1</code> row shows X min moving by +2 mm and X max by −2 mm. The Y bounds stay at 0–6 mm.</li>
+<li><strong>Outside the clip at Z = 3 mm.</strong> X still spans 0–10 mm, Y still spans 0–6 mm, and the section deltas are zero. The untrimmed upper half still reaches the original X limits, so the overall XYZ bounds also stay the same.</li>
+<li><strong>Volume removed.</strong> The lower-half clip removes two 2 × 6 × 2 mm strips for a total of 48 mm³. Both trim results are one watertight body.</li>
+</ul>
+<div class="snippet"><div class="snippet-bar"><span>Actual trim summaries</span></div><pre tabindex="0"><code>Full-box trim
+Before X bounds in mm: [0.0, 10.0]
+After X bounds in mm: [2.0, 8.0]
+Volume: 144 mm³
+Watertight: True. Bodies: 1.
+Lower-half trim
+Overall X bounds in mm: [0.0, 10.0]
+Volume: 192 mm³ (change -48 mm³)
+Watertight: True. Bodies: 1.</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span><code>mesh_audit.py --compare</code> at Z = 1 and 3 mm</span></div><pre tabindex="0"><code>File: original-block.stl | watertight=True | faces=12
+Compared file: local-trim.stl | watertight=True | faces=28
+Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
+  Extents: [10.0, 6.0, 4.0] | [10.0, 6.0, 4.0] | [0.0, 0.0, 0.0]
+  Min: [0.0, 0.0, 0.0] | [0.0, 0.0, 0.0] | [0.0, 0.0, 0.0]
+  Max: [10.0, 6.0, 4.0] | [10.0, 6.0, 4.0] | [0.0, 0.0, 0.0]
+  Z=  1.00 mm
+    Baseline: X[  0.00,  10.00] (span 10.00) | Y[  0.00,   6.00] (span  6.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(3.0) Xspan=10.0mm
+    Compared: X[  2.00,   8.00] (span  6.00) | Y[  0.00,   6.00] (span  6.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(3.0) Xspan=6.0mm
+    Delta span: X -4 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                     | Compared                    | Delta
+    Island 1 -&gt; 1  | X[0.00, 10.00] Y[0.00, 6.00] | X[2.00, 8.00] Y[0.00, 6.00] | X[+2.00, -2.00] Y[+0.00, +0.00]
+  Z=  3.00 mm
+    Baseline: X[  0.00,  10.00] (span 10.00) | Y[  0.00,   6.00] (span  6.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(3.0) Xspan=10.0mm
+    Compared: X[  0.00,  10.00] (span 10.00) | Y[  0.00,   6.00] (span  6.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(3.0) Xspan=10.0mm
+    Delta span: X +0 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                     | Compared                     | Delta
+    Island 1 -&gt; 1  | X[0.00, 10.00] Y[0.00, 6.00] | X[0.00, 10.00] Y[0.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>
