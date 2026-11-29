@@ -1773,7 +1773,7 @@ else:
 PY_CLEAN
   printf 'Demo STLs saved in %s\n' "$qidi_body_demo"
 )</code></pre></div>
-<p>The comparison from the demo shows two bodies before cleanup and one after. The dust measures 0.000125 mm³, strictly below the default 0.001 mm³ cutoff. The remaining watertight cube still measures 1,000 mm³. At Z = 0.02 mm, the dust island disappears. At Z = 5 mm, the main cube has the same bounds.</p>
+<p>The comparison from the demo shows two bodies before cleanup and one after. The dust measures 0.000125 mm³, strictly below the default 0.001 mm³ cutoff. The remaining watertight cube still measures 1,000 mm³.</p>
 <div class="snippet"><div class="snippet-bar"><span>Before and after cleanup in one comparison</span></div><pre tabindex="0"><code>File: box-with-dust.stl | watertight=True | faces=24
 Connected bodies: 2
   #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]
@@ -1781,6 +1781,22 @@ Connected bodies: 2
 Compared file: cleaned.stl | watertight=True | faces=12
 Connected bodies: 1
   #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]</code></pre></div>
+<h4 id="mesh-ops-body-cleanup-slices">Compare the cleanup slices</h4>
+<p>At Z = 0.02 mm, <code>Island 2 removed</code> identifies the detached dust. Its removal narrows the span across the whole slice by 5.05 mm along X. The matched <code>Island 1 -&gt; 1</code> row shows the main cube still spans 0–10 mm along both X and Y.</p>
+<div class="snippet"><div class="snippet-bar"><span>Z = 0.02 mm through both original bodies</span></div><pre tabindex="0"><code>  Z=  0.02 mm
+    Baseline: X[  0.00,  15.05] (span 15.05) | Y[  0.00,  10.00] (span 10.00) | ent=2 | closed_loops=2 | islands=2 | holes=0
+    Compared: X[  0.00,  10.00] (span 10.00) | Y[  0.00,  10.00] (span 10.00) | ent=1 | closed_loops=1 | islands=1 | holes=0
+    Delta span: X -5.05 mm, Y +0 mm | closed loops -1 | islands -1 | holes +0
+    XY bounds (mm)   | Baseline                      | Compared                      | Delta
+    Island 1 -&gt; 1    | X[0.00, 10.00] Y[0.00, 10.00] | X[0.00, 10.00] Y[0.00, 10.00] | X[+0.00, +0.00] Y[+0.00, +0.00]
+    Island 2 removed | X[15.00, 15.05] Y[0.00, 0.05] | none                          | -</code></pre></div>
+<p>At Z = 5 mm, the plane is above the dust. Each slice has one island, and all reported deltas are zero.</p>
+<div class="snippet"><div class="snippet-bar"><span>Z = 5 mm through the main cube</span></div><pre tabindex="0"><code>  Z=  5.00 mm
+    Baseline: X[  0.00,  10.00] (span 10.00) | Y[  0.00,  10.00] (span 10.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(5.0) Xspan=10.0mm
+    Compared: X[  0.00,  10.00] (span 10.00) | Y[  0.00,  10.00] (span 10.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(5.0) Xspan=10.0mm
+    Delta span: X +0 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                      | Compared                      | Delta
+    Island 1 -&gt; 1  | X[0.00, 10.00] Y[0.00, 10.00] | X[0.00, 10.00] Y[0.00, 10.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
 <p>Both full-size boxes exceed the cutoff, so <code>clean_slivers</code> raises <code>ValueError</code> and reports both.</p>
 <div class="snippet"><div class="snippet-bar"><span>Two-box cleanup error</span></div><pre tabindex="0"><code>ValueError: Sliver cleanup would leave 2 bodies at threshold 0.001 mm³. Exactly one must remain.
 Connected bodies: 2
