@@ -314,14 +314,15 @@ def _make_sloped_band(
     band_height: float,
 ) -> trimesh.Trimesh:
     """Build a solid prism of height band_height directly above (y1, z1) -> (y2, z2)."""
+    eps = 0.05
     verts = np.array(
         [
-            [x_min, y1, z1],
-            [x_min, y2, z2],
+            [x_min, y1, z1 - eps],
+            [x_min, y2, z2 - eps],
             [x_min, y2, z2 + band_height],
             [x_min, y1, z1 + band_height],
-            [x_max, y1, z1],
-            [x_max, y2, z2],
+            [x_max, y1, z1 - eps],
+            [x_max, y2, z2 - eps],
             [x_max, y2, z2 + band_height],
             [x_max, y1, z1 + band_height],
         ],
@@ -377,7 +378,12 @@ def sloped_flange(
             shifted.apply_translation([sign * offset_x_mm * x_frac, 0.0, 0.0])
             parts.append(shifted)
 
-    return _solid_after_edit(trimesh.boolean.union(parts, engine="manifold"))
+    result = trimesh.boolean.union(parts, engine="manifold")
+    if result.body_count > 1:
+        bodies = [b for b in result.split(only_watertight=False) if abs(b.volume) >= 1e-3]
+        if len(bodies) == 1:
+            result = bodies[0]
+    return _solid_after_edit(result)
 
 
 def export_and_validate(
