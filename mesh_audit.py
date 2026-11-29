@@ -649,7 +649,8 @@ def main() -> None:
             "    --z-list 5,7 --json-out comparison.json\n"
             "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --wall-thickness x 6 5\n"
             "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --bodies\n"
-            "  ./modeling-venv/bin/python -B mesh_audit.py before.stl --bodies --compare after.stl"
+            "  ./modeling-venv/bin/python -B mesh_audit.py before.stl --bodies --compare after.stl \\\n"
+            "    --json-out body-comparison.json"
         ),
     )
     parser.add_argument(
@@ -679,7 +680,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--bodies", action="store_true",
-        help="Print connected bodies under each file header. With --compare, report both meshes.",
+        help="Print connected bodies for each input. Save the same records with --json-out.",
     )
     parser.add_argument("--json-out", help="Write the full JSON report to a new file")
     args = parser.parse_args()
@@ -720,11 +721,15 @@ def main() -> None:
     compared_bodies = None
     if args.bodies:
         # mesh_ops reuses the audit functions when exporting comparisons.
-        from mesh_ops import format_body_report
+        from mesh_ops import format_body_report, inspect_bodies
 
         print(format_body_report(mesh))
+        if args.json_out:
+            report["bodies"] = inspect_bodies(mesh)
         if compared_mesh is not None:
-            compared_bodies = format_body_report(compared_mesh[1])
+            compared_bodies = format_body_report(other_mesh)
+            if args.json_out:
+                report["compare"]["bodies"] = inspect_bodies(other_mesh)
     if "compare" in report:
         print_comparison(report, report["compare"], compared_bodies=compared_bodies)
     else:

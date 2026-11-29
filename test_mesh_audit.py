@@ -87,6 +87,7 @@ class MeshAuditTests(unittest.TestCase):
         self.assertTrue(report["watertight"])
         self.assertTrue(report["winding_consistent"])
         self.assertNotIn("compare", report)
+        self.assertNotIn("bodies", report)
         self.assertNotIn("wall_thickness", report)
         self.assertNotIn("steps", report)
         self.assertEqual([row["z_mm"] for row in report["z_slices"]], heights)
@@ -102,12 +103,13 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
         self.assertEqual(self.source.read_bytes(), source_bytes)
 
-    def test_cli_lists_both_compared_mesh_bodies_without_changing_inputs(self):
+    def test_cli_reports_both_compared_mesh_bodies_without_changing_inputs(self):
         box = mesh_audit.trimesh.creation.box(extents=[10, 10, 10])
         dust = mesh_audit.trimesh.creation.box(extents=[0.05, 0.05, 0.05])
         dust.apply_translation([12, 0, 0])
         source = self.root / "box and dust.stl"
         comparison = self.root / "clean box.stl"
+        report_path = self.root / "bodies comparison.json"
         mesh_audit.trimesh.util.concatenate([box, dust]).export(source)
         box.export(comparison)
         source_bytes = source.read_bytes()
@@ -117,6 +119,7 @@ class MeshAuditTests(unittest.TestCase):
             [
                 sys.executable, "-B", str(Path(mesh_audit.__file__).resolve()),
                 str(source), "--compare", str(comparison), "--z-list", "0", "--bodies",
+                "--json-out", str(report_path),
             ],
             cwd=self.root, capture_output=True, text=True, timeout=30,
         )
@@ -145,11 +148,32 @@ class MeshAuditTests(unittest.TestCase):
             for line in compared.splitlines() if "volume=" in line
         ]
         self.assertEqual(compared_volumes, [1000])
+
+        report = json.loads(report_path.read_bytes())
+        self.assertEqual(report["source_file"], str(source))
+        self.assertEqual(report["compare"]["source_file"], str(comparison))
+        cube_body, dust_body = report["bodies"]
+        self.assertEqual(cube_body, {
+            "index": 1,
+            "volume_mm3": 1000,
+            "watertight": True,
+            "bounds_mm": [[-5, -5, -5], [5, 5, 5]],
+        })
+        self.assertAlmostEqual(dust_body.pop("volume_mm3"), 0.05 ** 3)
+        self.assertEqual(dust_body, {
+            "index": 2,
+            "watertight": True,
+            "bounds_mm": [[11.975, -0.025, -0.025], [12.025, 0.025, 0.025]],
+        })
+        self.assertEqual(report["compare"]["bodies"], [cube_body])
         self.assertEqual(source.read_bytes(), source_bytes)
         self.assertEqual(comparison.read_bytes(), comparison_bytes)
 
-    def test_cli_lists_one_mesh_with_bodies_without_compare(self):
-        code, stdout, stderr = self.run_main(self.source, "--bodies", "--z-list", "5")
+    def test_cli_reports_one_mesh_with_bodies_without_compare(self):
+        report_path = self.root / "bodies.json"
+        code, stdout, stderr = self.run_main(
+            self.source, "--bodies", "--z-list", "5", "--json-out", report_path,
+        )
 
         self.assertEqual((code, stderr), (0, ""))
         header, count, component, bounds, *_ = stdout.splitlines()
@@ -158,6 +182,14 @@ class MeshAuditTests(unittest.TestCase):
         self.assertIn("volume=16800 mm³", component)
         self.assertTrue(bounds.startswith("Bounds XYZ:"))
         self.assertNotIn("Compared file:", stdout)
+        report = json.loads(report_path.read_bytes())
+        self.assertNotIn("compare", report)
+        self.assertEqual(report["bodies"], [{
+            "index": 1,
+            "volume_mm3": 16800,
+            "watertight": True,
+            "bounds_mm": [[0, 0, 0], [20, 12, 70]],
+        }])
 
     def test_compare_reports_bounds_and_pairs_slices_in_requested_order(self):
         left = mesh_audit.trimesh.creation.box(extents=[6, 5, 25])
@@ -183,6 +215,8 @@ class MeshAuditTests(unittest.TestCase):
         compared = report["compare"]
         self.assertEqual(report["source_file"], str(self.source))
         self.assertEqual(compared["source_file"], str(comparison))
+        self.assertNotIn("bodies", report)
+        self.assertNotIn("bodies", compared)
         self.assertEqual(compared["bounds_mm"], {
             "min": [-2, 1, 10], "max": [26, 10, 80], "extents_xyz": [28, 9, 70],
         })
