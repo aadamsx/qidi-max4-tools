@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke one configured qidi_max4 MCP tool. No action is performed without arguments.
-
-Usage: python3 printer_mcp.py TOOL_NAME '{"argument":"value"}'
-       python3 printer_mcp.py TOOL_NAME --arguments-file /path/to/arguments.json
-Use a JSON file for large payloads to avoid the shell's argument-size limit.
-Tool calls that time out are never retried: a hardware command may still be running.
-"""
+"""Invoke an enabled tool in the local qidi_max4 Moonraker MCP configuration."""
 import argparse
 import json
 import os
@@ -16,11 +10,21 @@ import sys
 import time
 import tomllib
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('tool')
-parser.add_argument('arguments', nargs='?', default='{}')
-parser.add_argument('--arguments-file', type=Path,
-                    help='Read tool arguments from a UTF-8 JSON file instead of the JSON argument.')
+parser = argparse.ArgumentParser(
+    description=__doc__,
+    epilog=(
+        'Examples\n'
+        '  python3 printer_mcp.py moonraker_mcp_version\n'
+        '  python3 printer_mcp.py moonraker_objects_query --arguments-file /path/to/arguments.json\n'
+        'Check printer state before repeating a timed-out hardware command.'
+    ),
+    formatter_class=argparse.RawDescriptionHelpFormatter,
+)
+parser.add_argument('tool', metavar='TOOL', help='Tool name from the configured allowlist.')
+parser.add_argument('arguments', metavar='ARGUMENTS_JSON', nargs='?', default='{}',
+                    help='Tool arguments as a JSON object (default: {}).')
+parser.add_argument('--arguments-file', type=Path, metavar='PATH',
+                    help='Read arguments from a UTF-8 JSON file instead of the inline object.')
 args = parser.parse_args()
 arguments = json.loads(args.arguments_file.read_text(encoding='utf-8')
                        if args.arguments_file else args.arguments)

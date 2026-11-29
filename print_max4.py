@@ -391,8 +391,14 @@ def run_job(args):
 
 def parse_job_args(argv):
     parser = argparse.ArgumentParser(
-        description=__doc__, allow_abbrev=False,
-        epilog="Printer controls: status, pause, resume, cancel --filename FILE. Use COMMAND --help for details.",
+        description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Omit --slice-only and --start to upload and verify without starting a print.\n"
+            "Examples\n"
+            "  python3 print_max4.py --config ../projects/demo-enclosure/max4-print.toml --slice-only\n"
+            "  python3 print_max4.py status\n"
+            "Use COMMAND --help for status, pause, resume, and cancel options."
+        ),
     )
     parser.add_argument("--config", type=Path, required=True, help="Job TOML in a QIDI Max4 project")
     mode = parser.add_mutually_exclusive_group()
@@ -409,8 +415,12 @@ def parse_control_args(action, argv):
         "resume": "Resume the current paused job and verify its printing state.",
         "cancel": "Cancel the active print after matching its exact filename.",
     }
+    command = f"{Path(sys.argv[0]).name} {action}"
+    example_args = " --filename demo.gcode" if action == "cancel" else ""
     parser = argparse.ArgumentParser(
-        prog=f"{Path(sys.argv[0]).name} {action}", description=descriptions[action], allow_abbrev=False,
+        prog=command, description=descriptions[action], allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=f"Example\n  python3 {command}{example_args}",
     )
     if action == "cancel":
         parser.add_argument("--filename", required=True, help="Exact active filename reported by status")

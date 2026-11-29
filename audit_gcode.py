@@ -361,7 +361,11 @@ def audit_run(run: Path) -> dict:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Example\n  python3 audit_gcode.py /path/to/run/tier-0-base_organic",
+    )
     parser.add_argument("run", type=Path, help="Orca run containing both CLI logs and sliced/plate_1.gcode")
     args = parser.parse_args(argv)
     try:

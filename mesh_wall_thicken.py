@@ -4,30 +4,34 @@ import argparse
 import json
 import sys
 from pathlib import Path
+
 import trimesh
 
-
-def make_box(min_xyz: list[float], max_xyz: list[float]) -> trimesh.Trimesh:
-    extents = [hi - lo for lo, hi in zip(min_xyz, max_xyz)]
-    center = [(lo + hi) * 0.5 for lo, hi in zip(min_xyz, max_xyz)]
-    box = trimesh.creation.box(extents=extents)
-    box.apply_translation(center)
-    return box
+from mesh_ops import make_box, shift_thicken
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Thicken an STL wall outward along an axis via shift-clip-union."
+        description="Thicken an STL wall outward along an axis via shift-clip-union.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Example from the tools directory using the guide's synthetic enclosure\n"
+            "  ./modeling-venv/bin/python -B mesh_wall_thicken.py --source enclosure.stl \\\n"
+            "    --output thickened.stl --axis x --offset 4.5 --steps 3 \\\n"
+            "    --min-xyz 14 0 0 --max-xyz 18.5 12 10 --report thickness.json"
+        ),
     )
     parser.add_argument("--source", required=True, help="Input STL path")
     parser.add_argument("--output", required=True, help="Output STL path")
     parser.add_argument("--axis", required=True, choices=("x", "y", "z"), help="Shift axis")
-    parser.add_argument("--offset", required=True, type=float, help="Signed shift distance in mm")
-    parser.add_argument("--min-xyz", required=True, nargs=3, type=float, metavar=("X", "Y", "Z"))
-    parser.add_argument("--max-xyz", required=True, nargs=3, type=float, metavar=("X", "Y", "Z"))
-    parser.add_argument("--steps", type=int, default=1, help="Incremental shift steps (default: 1)")
+    parser.add_argument("--offset", required=True, type=float, help="Nonzero signed shift distance in mm")
+    parser.add_argument("--min-xyz", required=True, nargs=3, type=float, metavar=("X", "Y", "Z"),
+                        help="Lower corner of the clip box in mm")
+    parser.add_argument("--max-xyz", required=True, nargs=3, type=float, metavar=("X", "Y", "Z"),
+                        help="Upper corner of the clip box in mm")
+    parser.add_argument("--steps", type=int, default=1, help="Number of equal shift increments (default %(default)s)")
     parser.add_argument("--overwrite", action="store_true", help="Allow overwriting output STL")
-    parser.add_argument("--report", help="Optional JSON report path")
+    parser.add_argument("--report", help="Write a JSON report. Choose a fresh path to preserve previous reports.")
     args = parser.parse_args()
 
     if args.offset == 0.0:
@@ -41,20 +45,14 @@ def main() -> None:
         parser.error(f"Output exists (pass --overwrite): {out_path}")
 
     src = trimesh.load(src_path, force="mesh")
-    clip_box = make_box(args.min_xyz, args.max_xyz)
-    axis_idx = {"x": 0, "y": 1, "z": 2}[args.axis]
+    delta = [0.0, 0.0, 0.0]
+    delta[{"x": 0, "y": 1, "z": 2}[args.axis]] = args.offset
+    try:
+        clip_box = make_box(args.min_xyz, args.max_xyz)
+        result = shift_thicken(src, delta, clip_box, steps=args.steps)
+    except (ValueError, RuntimeError) as error:
+        parser.error(str(error))
 
-    meshes_to_union = [src]
-    for step in range(1, args.steps + 1):
-        delta = [0.0, 0.0, 0.0]
-        delta[axis_idx] = args.offset * (step / args.steps)
-        shifted = src.copy()
-        shifted.apply_translation(delta)
-        clipped = trimesh.boolean.intersection([shifted, clip_box], engine="manifold")
-        if len(clipped.faces) > 0:
-            meshes_to_union.append(clipped)
-
-    result = trimesh.boolean.union(meshes_to_union, engine="manifold")
     result.export(out_path)
 
     reloaded = trimesh.load(out_path, force="mesh")

@@ -469,54 +469,72 @@ def positive_int(raw):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples (with the qidi alias)\n"
+            "  qidi status\n"
+            "  qidi slice --project demo-enclosure\n"
+            "  qidi preview --project demo-enclosure --orca\n"
+            "Use qidi COMMAND --help for command-specific examples."
+        ),
+    )
     projects = argparse.ArgumentParser(add_help=False)
     projects.add_argument("--project", metavar="NAME", default=argparse.SUPPRESS,
                           help="Project directory name under QIDI Max4/projects")
     parser.add_argument("--project", metavar="NAME", help="Project used by job commands")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    def add(name, help_text, handler, *, project=False, run=False):
+    def add(name, help_text, handler, *, example_args="", project=False, run=False):
+        example = f"qidi {name} {example_args}".rstrip()
         sub = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False,
-                                  parents=[projects] if project else [])
+                                  parents=[projects] if project else [], formatter_class=argparse.RawDescriptionHelpFormatter,
+                                  epilog=f"Example\n  {example}")
         sub.set_defaults(handler=handler)
         if run:
             sub.add_argument("run_dir", nargs="?", type=Path, metavar="RUN_DIR",
                              help="Run or tier directory. Otherwise select the project's latest accepted tier.")
         return sub
 
-    add("status", "Show the printer state, progress, temperatures, and overrides.", status_job)
+    add("status", "Show printer state, progress, temperatures, overrides, and QIDI Box status when enabled.", status_job)
     add("ping", "Check the configured Moonraker /server/info endpoint.", ping_job)
-    history = add("history", "Show print history, the current job, and local runs.", history_job, project=True)
+    history = add("history", "Show print history, the current job, and local runs.", history_job,
+                  example_args="--limit 5 --files", project=True)
     history.add_argument("--limit", metavar="N", type=positive_int, default=10,
                          help="Maximum entries per list (default %(default)s).")
     history.add_argument("--files", action="store_true", help="Include uploaded and local G-code paths.")
-    slice_parser = add("slice", "Slice and audit a job with auto_slice.py.", slice_job, project=True)
+    slice_parser = add("slice", "Slice and audit a job with auto_slice.py. Runs locally unless --print is given.",
+                       slice_job, example_args="--project demo-enclosure", project=True)
     slice_parser.add_argument("--config", type=Path, metavar="PATH",
                               help=f"Job TOML. Defaults to {DEFAULT_RECIPE} within the selected project.")
-    upload = add("upload", "Re-audit and upload an accepted tier.", upload_job, project=True, run=True)
+    upload = add("upload", "Re-audit, upload, and verify an accepted tier.", upload_job,
+                 example_args="--project demo-enclosure --require-refill", project=True, run=True)
     upload.add_argument("--require-refill", action="store_true",
-                        help="Require QIDI Box Auto-Refill ON and a matching backup slot before uploading.")
+                        help="Require QIDI Box Auto-Refill ON and an inserted backup spool "
+                             "matching the active spool's filament, color, and vendor.")
     for sub in (slice_parser, upload):
         sub.add_argument("--print", dest="start_print", action="store_true",
                          help="Start printing after the verified upload and readiness check.")
 
-    add("audit", "Audit existing Orca toolpaths and logs locally.", audit_job, project=True, run=True)
-    preview = add("preview", "Open a saved plate preview.", preview_job, project=True, run=True)
+    add("audit", "Audit existing Orca toolpaths and logs locally.", audit_job,
+        example_args="--project demo-enclosure", project=True, run=True)
+    preview = add("preview", "Open a saved plate preview.", preview_job,
+                  example_args="--project demo-enclosure --orca", project=True, run=True)
     preview.add_argument("--orca", action="store_true", help="Open the 3MF in OrcaSlicer.")
 
-    tune = add("tune", "Apply and verify live Klipper overrides.", tune_job)
+    tune = add("tune", "Apply and verify at least one live Klipper override.", tune_job, example_args="--speed 100")
     tune.add_argument("--temp", metavar="C", type=nonnegative, help="Nozzle target in degrees Celsius")
-    tune.add_argument("--speed", metavar="PCT", type=nonnegative, help="Speed override in percent")
+    tune.add_argument("--speed", metavar="PCT", type=nonnegative, help="Speed override as a positive percentage")
     tune.add_argument("--bed", metavar="C", type=nonnegative, help="Bed target in degrees Celsius")
-    tune.add_argument("--flow", metavar="PCT", type=nonnegative, help="Extrusion override in percent")
+    tune.add_argument("--flow", metavar="PCT", type=nonnegative, help="Extrusion override as a positive percentage")
 
-    refill = add("refill", "Toggle QIDI Box Auto-Refill on or off.", refill_job)
+    refill = add("refill", "Set QIDI Box Auto-Refill and verify the setting.", refill_job, example_args="on")
     refill.add_argument("state", choices=("on", "off"), help="Turn auto-refill on or off.")
 
     add("pause", "Pause the current job.", control_job)
     add("resume", "Resume the paused job.", control_job)
-    cancel = add("cancel", "Cancel the specified active job.", control_job)
+    cancel = add("cancel", "Cancel the specified active job.", control_job,
+                 example_args="--yes --filename demo.gcode")
     cancel.add_argument("--yes", required=True, action="store_true", help="Confirm cancellation.")
     cancel.add_argument("--filename", required=True, help="Exact active filename shown by status.")
     return parser

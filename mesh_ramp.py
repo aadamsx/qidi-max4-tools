@@ -72,7 +72,15 @@ def build_ramp(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Example from the tools directory\n"
+            "  ./modeling-venv/bin/python -B mesh_ramp.py --min-xyz 0 0 0 \\\n"
+            "    --max-xyz 20 12 8 --axis x --height-axis z --start-height 2 \\\n"
+            "    --end-height 8 --output /tmp/new-ramp.stl"
+        ),
+    )
     parser.add_argument("--min-xyz", nargs=3, type=float, required=True, metavar=("X", "Y", "Z"),
                         help="Lower bound in mm, including the floor on the height axis")
     parser.add_argument("--max-xyz", nargs=3, type=float, required=True, metavar=("X", "Y", "Z"),

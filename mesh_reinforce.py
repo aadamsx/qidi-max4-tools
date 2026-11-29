@@ -325,7 +325,13 @@ def reinforce(config_path: Path) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Example from the tools directory\n"
+            "  ./modeling-venv/bin/python -B mesh_reinforce.py /path/to/reinforcement.toml"
+        ),
+    )
     parser.add_argument("recipe", type=Path, help="TOML recipe with named regions, STL paths, and optional keep-outs")
     args = parser.parse_args()
     try:

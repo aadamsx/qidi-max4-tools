@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Call the registered Alpha MCP now, including before Codex reloads its registry.
-
-Usage: python3 tools/orca_alpha_mcp.py list
-       python3 tools/orca_alpha_mcp.py orca_slice '{"model":"...","slice_plate":1}'
-Only the three configured slicing/analysis tools are permitted. This does not
-upload files or start a printer. It starts and stops one stdio MCP process.
-"""
+"""List or call tools enabled in the local OrcaSlicer Alpha MCP configuration."""
 import argparse
 import json
 import os
@@ -17,10 +11,21 @@ import time
 import tomllib
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tool')
-    parser.add_argument('arguments', nargs='?', default='{}')
-    parser.add_argument('--arguments-file', type=Path)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            'Examples\n'
+            '  python3 orca_alpha_mcp.py list\n'
+            '  python3 orca_alpha_mcp.py orca_list_profiles\n'
+            """  python3 orca_alpha_mcp.py orca_slice '{"model":"/path/to/plate.3mf","slice_plate":1}'"""
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument('tool', metavar='TOOL', help='Run list to see enabled tool names and schemas.')
+    parser.add_argument('arguments', metavar='ARGUMENTS_JSON', nargs='?', default='{}',
+                        help='Tool arguments as a JSON object (default: {}).')
+    parser.add_argument('--arguments-file', type=Path, metavar='PATH',
+                        help='Read arguments from a JSON file instead of the inline object.')
     args = parser.parse_args()
     arguments = json.loads(args.arguments_file.read_text() if args.arguments_file else args.arguments)
     config = tomllib.loads((Path.home()/'.codex/config.toml').read_text())['mcp_servers']['orcaslicer_alpha']

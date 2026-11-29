@@ -11,6 +11,8 @@
 !/tests/
 /tests/*
 !/tests/test_mesh_wall_thicken.py
+!/tests/test_mesh_ops.py
+!/tests/test_mesh_probe.py
 
 # Mesh preparation tied to a specific local model.
 /extract_scar_lower.py

@@ -171,7 +171,15 @@ def format_z(value: float) -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples from the tools directory\n"
+            "  ./modeling-venv/bin/python -B mesh_hole_fill.py frame.stl --z-list 2,3,4\n"
+            "  ./modeling-venv/bin/python -B mesh_hole_fill.py frame.stl --z-list 2,3,4 \\\n"
+            "    --hole 1 --emit-dir /tmp/new-plug-candidates"
+        ),
+    )
     parser.add_argument("mesh_path", help="Input mesh in model-space millimeters")
     parser.add_argument("--z-list", help="Comma-separated Z samples in mm, sorted and deduplicated")
     parser.add_argument("--z-min", type=float, default=0.0, help="Range start in mm (default: 0)")

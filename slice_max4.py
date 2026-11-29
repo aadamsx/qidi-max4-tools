@@ -7,11 +7,22 @@ import json
 from pathlib import Path
 import subprocess
 
-p = argparse.ArgumentParser(description=__doc__)
+p = argparse.ArgumentParser(
+    description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+    epilog=(
+        "Example\n"
+        "  python3 slice_max4.py /path/to/part.stl --output-dir /path/to/new-slice "
+        "--bed-type 'Textured PEI Plate'"
+    ),
+)
 p.add_argument('model', type=Path, help='STL, STEP, or 3MF model')
-p.add_argument('--output-dir', type=Path, required=True)
-p.add_argument('--bed-type', required=True, choices=['Cool Plate','Engineering Plate','High Temp Plate','Textured PEI Plate'])
-p.add_argument('--filament', default='Generic PLA @Qidi X-Max 4 0.4 nozzle')
+p.add_argument('--output-dir', type=Path, required=True,
+               help='Directory for profiles, slice outputs, and logs. Use a fresh path.')
+p.add_argument('--bed-type', required=True,
+               choices=['Cool Plate', 'Engineering Plate', 'High Temp Plate', 'Textured PEI Plate'],
+               help='Build plate surface to use for slicing')
+p.add_argument('--filament', default='Generic PLA @Qidi X-Max 4 0.4 nozzle',
+               help='Stock Orca filament preset name (default %(default)s)')
 a = p.parse_args()
 model = a.model.resolve(strict=True)
 out = a.output_dir.resolve()

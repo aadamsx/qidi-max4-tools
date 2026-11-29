@@ -282,8 +282,11 @@ def audit(run_dir, part, target_z):
 
 def main():
     parser = argparse.ArgumentParser(
-        description=__doc__,
-        epilog="Exit status 0 means no sampled gaps or branch warnings, 1 means findings, and 2 means unknown.",
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Example\n  python3 audit_tree_support.py /path/to/run --part sample.stl --z 5 10\n"
+            "Exit status 0 means no sampled gaps or branch warnings, 1 means findings, and 2 means unknown."
+        ),
     )
     parser.add_argument("run_dir", type=Path, help="Existing run containing sliced/plate_1.gcode and Orca logs")
     parser.add_argument("--part", required=True, help="STL basename or exact Orca object label")

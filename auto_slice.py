@@ -238,9 +238,16 @@ def upload_accepted(attempt, start_print=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples (replace demo-enclosure with your project)\n"
+            "  python3 auto_slice.py --config ../projects/demo-enclosure/max4-auto-slice.toml\n"
+            "  python3 auto_slice.py --upload-only /path/to/passing/tier-directory"
+        ),
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--config", type=Path, metavar="TOML", help="Slice and audit locally")
+    mode.add_argument("--config", type=Path, metavar="TOML", help="Slice and audit a job TOML under the QIDI Max4 projects directory")
     mode.add_argument("--upload-only", type=Path, metavar="ATTEMPT_DIR", help="Recheck, upload, and verify a saved passing slice")
     parser.add_argument("--print", dest="start_print", action="store_true", help="Start the print on Moonraker after verified upload")
     args = parser.parse_args(argv)

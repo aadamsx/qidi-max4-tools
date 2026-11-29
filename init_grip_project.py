@@ -218,7 +218,14 @@ def initialize(args, projects_dir):
 
 
 def main(argv=None, *, projects_dir=PROJECTS_DIR):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples\n"
+            "  python3 init_grip_project.py --project demo-enclosure --source-dir /path/to/inputs\n"
+            "  python3 init_grip_project.py --project demo-copy --source-dir /path/to/inputs --mesh /path/to/part.stl"
+        ),
+    )
     parser.add_argument("--project", default=DEFAULT_PROJECT, metavar="NAME",
                         help="New directory name under projects/ (default %(default)s)")
     parser.add_argument("--source-dir", type=Path, default=DEFAULT_SOURCE_DIR,

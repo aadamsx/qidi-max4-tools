@@ -637,7 +637,17 @@ def write_report(path: Path, report: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Inspect mesh cross-sections, XYZ bounds, wall spans, and surface steps.")
+    parser = argparse.ArgumentParser(
+        description="Inspect mesh cross-sections, XYZ bounds, wall spans, and surface steps.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples from the tools directory\n"
+            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --z-list 2,5,8\n"
+            "  ./modeling-venv/bin/python -B mesh_audit.py before.stl --compare after.stl \\\n"
+            "    --z-list 5,7 --json-out comparison.json\n"
+            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --wall-thickness x 6 5"
+        ),
+    )
     parser.add_argument(
         "mesh_path",
         help="Path to an STL file. STEP/STP needs an optional Trimesh loader. "
