@@ -329,6 +329,10 @@ def main() -> None:
   export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)
                                                   Validate a fresh STL and return a report.
 
+Chamfer example in Python (box is a solid mesh):
+  chamfer_outside_edge(box, edge_axis="x", sides=("min", "max"), size_mm=1)
+  Cuts the edge at minimum Y and maximum Z, taking 1 mm from each face.
+
 This entry point prints the library reference. Import the functions from Python.
 Examples (from the tools directory):
   ./modeling-venv/bin/python -B mesh_ops.py --help
