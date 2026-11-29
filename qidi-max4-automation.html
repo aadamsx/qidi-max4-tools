@@ -108,7 +108,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#mesh-ramp">Generate a sloped prism</a></li>
 <li><a href="#mesh-wall-thicken">Thicken an STL wall</a></li>
 <li><a href="#mesh-ops">Compose mesh edits in Python</a></li>
-<li><a href="#mesh-ops-body-cleanup-demo">Inspect connected bodies and remove slivers</a></li>
+<li><a href="#mesh-ops-body-cleanup-demo">Compare bodies before and after sliver cleanup</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
 <li><a href="#mesh-reinforce-keepouts">Preserve clearances with keep-outs</a></li>
 <li><a href="#mesh-tools-iterm">Run the mesh tools in iTerm</a></li>
@@ -1169,7 +1169,7 @@ PYTHON</code></pre></div>
 <tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
 <tr><td><code>--wall-thickness AXIS U V</code></td><td>Report each solid span intersected by the axis-aligned line at the other two coordinates. Repeat the option to measure more locations.</td></tr>
 <tr><td><code>--step AXIS SIDE U1 V1 U2 V2</code></td><td>Compare the selected <code>min</code> or <code>max</code> surface at two locations along the same axis. Repeat the option to measure more pairs.</td></tr>
-<tr><td><code>--bodies</code></td><td>Print the body count and up to eight components of the positional input, ordered by absolute volume. With <code>--compare</code>, this is the baseline mesh. The body report is terminal output. See the <a href="#mesh-ops-body-cleanup-demo">inspection and cleanup demo</a>.</td></tr>
+<tr><td><code>--bodies</code></td><td>Print the body count and up to eight components per mesh, ordered by absolute volume. With <code>--compare</code>, each file header is followed by its own body report in the terminal. See the <a href="#mesh-ops-body-cleanup-demo">before-and-after cleanup demo</a>.</td></tr>
 <tr><td><code>--json-out PATH</code></td><td>Create a new file for the full JSON report with sorted keys. Existing destinations are refused. The terminal prints <code>Wrote JSON report:</code> with the report path on success.</td></tr>
 <tr><td><code>-h</code>, <code>--help</code></td><td>Show the available arguments and exit. Pass it in place of the input path.</td></tr>
 </tbody></table></div>
@@ -1725,9 +1725,9 @@ chamfered: 315 mm³ | watertight=True | bodies=1</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Trimmed to chamfered at Z = 5.5 mm (excerpt)</span></div><pre tabindex="0"><code>  Z=  5.50 mm
     Delta span: X +0 mm, Y -0.5 mm | closed loops +0 | islands +0 | holes +0
     Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
-<h3 id="mesh-ops-body-cleanup-demo">Inspect connected bodies and remove slivers</h3>
-<p>Build one STL with a 10 mm cube and a detached 0.05 mm dust cube, and another STL with two separate 10 mm cubes. The demo saves its files in a fresh temporary directory. <code>mesh_audit.py --bodies</code> is read-only. The Python helper performs the cleanup and exports the validated result to <code>cleaned.stl</code>.</p>
-<div class="snippet"><div class="snippet-bar"><span>Build, inspect, and clean synthetic STLs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+<h3 id="mesh-ops-body-cleanup-demo">Compare bodies before and after sliver cleanup</h3>
+<p>Build an STL with a 10 mm cube and a detached 0.05 mm dust cube. The demo runs <code>clean_slivers</code>, exports the result as <code>cleaned.stl</code>, and calls <code>--bodies --compare</code> once to show both body reports and the section comparison. The demo also tries cleanup on two full-size cubes.</p>
+<div class="snippet"><div class="snippet-bar"><span>Compare bodies before and after cleaning a synthetic STL</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
   set -e
   cd "$HOME/Documents/QIDI Max4/tools"
   qidi_body_demo=$(mktemp -d /tmp/qidi-body-demo.XXXXXXXX)
@@ -1738,28 +1738,31 @@ import sys
 
 import trimesh
 
-from mesh_ops import make_box
+from mesh_audit import load_mesh
+from mesh_ops import clean_slivers, export_and_validate, make_box
 
 demo = Path(sys.argv[1])
 box = make_box((0, 0, 0), (10, 10, 10))
 dust = make_box((15, 0, 0), (15.05, 0.05, 0.05))
 second_box = make_box((15, 0, 0), (25, 10, 10))
-trimesh.util.concatenate([box, dust]).export(demo / "box-with-dust.stl")
+original = demo / "box-with-dust.stl"
+trimesh.util.concatenate([box, dust]).export(original)
 trimesh.util.concatenate([box, second_box]).export(demo / "two-boxes.stl")
+
+_, dusty = load_mesh(original)
+cleaned = clean_slivers(dusty)
+export_and_validate(cleaned, demo / "cleaned.stl")
 PY_BODIES
-  "$python" -B mesh_audit.py "$qidi_body_demo/box-with-dust.stl" --bodies --z-list 5
+  "$python" -B mesh_audit.py "$qidi_body_demo/box-with-dust.stl" \
+    --bodies --compare "$qidi_body_demo/cleaned.stl" --z-list 0.02,5
   "$python" -B - "$qidi_body_demo" &lt;&lt;'PY_CLEAN'
 from pathlib import Path
 import sys
 
 from mesh_audit import load_mesh
-from mesh_ops import clean_slivers, export_and_validate
+from mesh_ops import clean_slivers
 
 demo = Path(sys.argv[1])
-_, dusty = load_mesh(demo / "box-with-dust.stl")
-cleaned = clean_slivers(dusty)
-export_and_validate(cleaned, demo / "cleaned.stl")
-
 _, pair = load_mesh(demo / "two-boxes.stl")
 try:
     clean_slivers(pair)
@@ -1768,21 +1771,21 @@ except ValueError as error:
 else:
     raise RuntimeError("Expected cleanup to reject two full-size boxes")
 PY_CLEAN
-  "$python" -B mesh_audit.py "$qidi_body_demo/cleaned.stl" --bodies --z-list 5
   printf 'Demo STLs saved in %s\n' "$qidi_body_demo"
 )</code></pre></div>
-<p>The output excerpts below are from the demo run. The dust measures 0.000125 mm³. It falls strictly below the default 0.001 mm³ cutoff, leaving one watertight 1,000 mm³ body. Both full-size boxes exceed the cutoff, so the helper raises <code>ValueError</code> and reports both.</p>
-<div class="snippet"><div class="snippet-bar"><span>Dust cube inspection</span></div><pre tabindex="0"><code>File: box-with-dust.stl | watertight=True | faces=24
+<p>The comparison from the demo shows two bodies before cleanup and one after. The dust measures 0.000125 mm³, strictly below the default 0.001 mm³ cutoff. The remaining watertight cube still measures 1,000 mm³. At Z = 0.02 mm, the dust island disappears. At Z = 5 mm, the main cube has the same bounds.</p>
+<div class="snippet"><div class="snippet-bar"><span>Before and after cleanup in one comparison</span></div><pre tabindex="0"><code>File: box-with-dust.stl | watertight=True | faces=24
 Connected bodies: 2
   #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]
-  #2 | volume=0.000125 mm³ | watertight=True | bounds_mm=[[15.0, 0.0, 0.0], [15.05, 0.05, 0.05]]</code></pre></div>
+  #2 | volume=0.000125 mm³ | watertight=True | bounds_mm=[[15.0, 0.0, 0.0], [15.05, 0.05, 0.05]]
+Compared file: cleaned.stl | watertight=True | faces=12
+Connected bodies: 1
+  #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]</code></pre></div>
+<p>Both full-size boxes exceed the cutoff, so <code>clean_slivers</code> raises <code>ValueError</code> and reports both.</p>
 <div class="snippet"><div class="snippet-bar"><span>Two-box cleanup error</span></div><pre tabindex="0"><code>ValueError: Sliver cleanup would leave 2 bodies at threshold 0.001 mm³. Exactly one must remain.
 Connected bodies: 2
   #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]
   #2 | volume=1000 mm³ | watertight=True | bounds_mm=[[15.0, 0.0, 0.0], [25.0, 10.0, 10.0]]</code></pre></div>
-<div class="snippet"><div class="snippet-bar"><span>Cleaned STL inspection</span></div><pre tabindex="0"><code>File: cleaned.stl | watertight=True | faces=12
-Connected bodies: 1
-  #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]</code></pre></div>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>
