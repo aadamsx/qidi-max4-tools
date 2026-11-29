@@ -1385,6 +1385,7 @@ File: thickened.stl | watertight=True | faces=140
 <tr><td><code>fill_box(mesh, min_xyz, max_xyz)</code></td><td>Union a box with the source mesh. Review whether the box overlaps the intended solid and preserves any needed clearances.</td></tr>
 <tr><td><code>angled_plane_cut(mesh, y1, z1, y2, z2, x_range, y_range, side="above")</code></td><td>Remove material on the specified side of the line through two YZ points, within the X and Y ranges. Use <code>side="below"</code> to trim the underside. The two Y coordinates must differ. The cutter is an eight-vertex Trimesh prism.</td></tr>
 <tr><td><code>radial_thicken(mesh, radius_mm, clip_box, angles_deg=(-180, -150, -120, -90, -60, -30, 0), steps=1, *, mask=None)</code></td><td>Shift copies of the original mesh in the XZ plane, merge them, and clip the merged additions to <code>clip_box</code> before unioning them with the original. Angles run from +X toward +Z. The defaults sweep the lower half from −X through −Z to +X. Set <code>steps</code> to sample equally spaced radii up to <code>radius_mm</code>. An optional closed solid <code>mask</code>, such as a cylinder along Y, further limits the additions.</td></tr>
+<tr><td><code>chamfer_outside_edge(mesh, edge_axis, sides, size_mm)</code></td><td>Use a Manifold difference to cut a 45° bevel along one full exterior bounding-box edge. Set <code>edge_axis</code> to <code>"x"</code>, <code>"y"</code>, or <code>"z"</code>. Choose <code>"min"</code> or <code>"max"</code> for the two remaining axes in XYZ order. The positive <code>size_mm</code> gives the distance cut back on each adjacent face. See the <a href="#mesh-ops-chamfer-demo">open-top enclosure example</a>.</td></tr>
 <tr><td><code>export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)</code></td><td>Check the mesh and the reloaded STL for a watertight single body before writing a fresh STL. Return a Python dictionary with bounds, volume, and the volume delta when a baseline is supplied. Give <code>z_list</code> to include cross-section results from the <code>mesh_audit.py</code> library, with a comparison when there is a baseline.</td></tr>
 </tbody></table></div>
 <p>Use <code>make_box</code> to supply mesh objects for <code>clip_box</code>, <code>cut_box</code>, and <code>copy_box</code>. The edit helpers work with solid mesh inputs and return meshes. Choose a fresh path when exporting each revision.</p>
@@ -1468,6 +1469,40 @@ PYTHON
   printf 'Demo STLs saved in %s\n' "$demo"
 )</code></pre></div>
 <p>Expect one body for each output. The trimmed block has 168 mm³ of material. The Z probe at X = 5, Y = 1.5 should show one interval from 1.5 to 4 mm, confirming the material above the sloped plane remains. The roller’s lowest point moves from Z = −3 to Z = −4.25 mm at the cylindrical mask, and its upper half stays unchanged.</p>
+<h3 id="mesh-ops-chamfer-demo">Chamfer an exterior edge of an enclosure</h3>
+<p>This example makes a 12 × 8 × 6 mm open-top enclosure, then chamfers the edge that runs along X at minimum Y and maximum Z. The cut extends 1 mm onto each adjoining exterior face. For a hollow part, choose a size smaller than the wall thickness to keep the chamfer clear of the cavity.</p>
+<div class="snippet"><div class="snippet-bar"><span>Build, chamfer, and audit the synthetic enclosure</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  demo=$(mktemp -d /tmp/qidi-mesh-chamfer.XXXXXXXX)
+  python=./modeling-venv/bin/python
+  "$python" -B - "$demo" &lt;&lt;'PYTHON'
+from pathlib import Path
+import sys
+
+import trimesh
+
+from mesh_ops import chamfer_outside_edge, export_and_validate, make_box
+
+out = Path(sys.argv[1])
+outer = make_box((0, 0, 0), (12, 8, 6))
+cavity = make_box((2, 2, 1), (10, 6, 7))
+enclosure = trimesh.boolean.difference([outer, cavity], engine="manifold")
+baseline = out / "enclosure.stl"
+export_and_validate(enclosure, baseline)
+
+chamfered = chamfer_outside_edge(enclosure, edge_axis="x", sides=("min", "max"), size_mm=1)
+report = export_and_validate(chamfered, out / "chamfered.stl", baseline)
+print(f"Chamfer: watertight={report['watertight']}, bodies={report['body_count']}")
+print(f"Volume change: {report['volume_delta_mm3']:+.1f} mm³")
+PYTHON
+  "$python" -B mesh_audit.py "$demo/enclosure.stl" \
+    --compare "$demo/chamfered.stl" --z-list 4
+  "$python" -B mesh_audit.py "$demo/chamfered.stl" \
+    --z-list 4 --wall-thickness z 3.1 0.25
+  printf 'Demo STLs saved in %s\n' "$demo"
+)</code></pre></div>
+<p>Expect one watertight body and a volume change of −6 mm³. The bevel removes a 1 × 1 mm right triangle along 12 mm of edge. The Z probe at X = 3.1 mm, Y = 0.25 mm should show a material span from Z = 0 to 5.25 mm. At Z = 4 mm, the comparison should show one enclosed hole with unchanged X bounds of 2–10 mm and Y bounds of 2–6 mm.</p>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>

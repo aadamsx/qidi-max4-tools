@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
-from mesh_audit import compare_reports, load_mesh, parse_z_list, summarize_mesh
+from mesh_audit import AXES, compare_reports, load_mesh, parse_z_list, summarize_mesh
 from mesh_reinforce import STL_COORDINATE_LIMIT, read_solid, write_outputs
 
 
@@ -212,6 +212,52 @@ def angled_plane_cut(
     return _solid_after_edit(trimesh.boolean.difference([mesh, cutter], engine="manifold"))
 
 
+def chamfer_outside_edge(
+    mesh: trimesh.Trimesh, edge_axis: str, sides: Sequence[str], size_mm: float,
+) -> trimesh.Trimesh:
+    """Cut a 45-degree chamfer along a straight exterior bounding-box edge.
+
+    Choose min or max on each of the other two axes in XYZ order. Size is
+    measured along each adjacent face. The cut spans the full edge axis.
+    """
+    _require_volume(mesh, "Source mesh")
+    if edge_axis not in ("x", "y", "z"):
+        raise ValueError("Edge axis must be x, y, or z.")
+    if len(sides) != 2 or any(side not in ("min", "max") for side in sides):
+        raise ValueError("Sides must be two min/max selectors in XYZ order, omitting the edge axis.")
+    axis = AXES.index(edge_axis)
+    face_axes = [index for index in range(3) if index != axis]
+    size = _coordinates([size_mm], 1, "Chamfer size")[0]
+    if not 0 < size < min(mesh.extents[face_axes]):
+        raise ValueError("Chamfer size must be positive and smaller than both adjacent dimensions.")
+
+    bounds = mesh.bounds
+    face_indices = [int(side == "max") for side in sides]
+    corner = bounds[face_indices, face_axes]
+    inward = np.array([1 - 2 * index for index in face_indices])
+    if np.any(corner.astype(np.float32) == (corner + size * inward).astype(np.float32)):
+        raise ValueError("Chamfer size collapses at float32 STL precision.")
+
+    transform = np.eye(4)
+    transform[:3, :3] = np.eye(3)[:, [*face_axes, axis]]
+    transform[:3, :2] *= inward
+    transform[face_axes, 3] = corner
+    transform[axis, 3] = bounds[0, axis] - size
+    # The diagonal u + v = size crosses both exterior planes. The other
+    # prism faces extend outside the source to avoid coplanar contact.
+    cutter = trimesh.creation.extrude_triangulation(
+        np.array([[-1, -1], [2, -1], [-1, 2]]) * size,
+        np.array([[0, 1, 2]]),
+        height=mesh.extents[axis] + 2 * size,
+        transform=transform,
+    )
+    _require_volume(cutter, "Chamfer cutter")
+    result = _solid_after_edit(trimesh.boolean.difference([mesh, cutter], engine="manifold"))
+    if result.body_count != 1:
+        raise ValueError("Chamfer must leave one connected body.")
+    return result
+
+
 def export_and_validate(
     mesh: trimesh.Trimesh,
     out_stl: str | Path,
@@ -277,6 +323,9 @@ def main() -> None:
                                                   Add clipped XZ shifts at sampled angles and radii.
                                                   Default angles cover -180 to 0 in 30° increments.
                                                   A solid mask limits the added material.
+  chamfer_outside_edge(mesh, edge_axis, sides, size_mm)
+                                                  Trim one straight exterior edge at 45°.
+                                                  Choose min/max on the other axes in XYZ order.
   export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)
                                                   Validate a fresh STL and return a report.
 

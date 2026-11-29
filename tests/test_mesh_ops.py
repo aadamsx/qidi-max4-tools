@@ -7,9 +7,10 @@ import unittest
 import numpy as np
 import trimesh
 
-from mesh_audit import probe_mesh
+from mesh_audit import probe_mesh, summarize_mesh
 from mesh_ops import (
     angled_plane_cut,
+    chamfer_outside_edge,
     export_and_validate,
     fill_box,
     make_box,
@@ -158,6 +159,61 @@ class MeshOpsTests(unittest.TestCase):
             with self.subTest(radius=radius, kwargs=kwargs):
                 with self.assertRaises(ValueError):
                     radial_thicken(self.block, radius, self.block, **kwargs)
+
+    def test_outside_edge_chamfer_preserves_open_enclosure_cavity(self):
+        outer = make_box([0, 0, 0], [12, 8, 6])
+        cavity = make_box([2, 2, 1], [10, 6, 7])
+        enclosure = trimesh.boolean.difference([outer, cavity], engine="manifold")
+        self.assert_solid(enclosure, 416)
+        original_vertices = enclosure.vertices.copy()
+        original_faces = enclosure.faces.copy()
+
+        chamfered = chamfer_outside_edge(enclosure, "x", ("min", "max"), 1)
+
+        # The selected edge loses a triangular section of 0.5 mm² over 12 mm.
+        self.assert_solid(chamfered, 410)
+        np.testing.assert_array_equal(chamfered.bounds, enclosure.bounds)
+        np.testing.assert_array_equal(enclosure.vertices, original_vertices)
+        np.testing.assert_array_equal(enclosure.faces, original_faces)
+        heights = [5.25, 5.75]
+        before = summarize_mesh(enclosure, heights)["z_slices"]
+        after = summarize_mesh(chamfered, heights)["z_slices"]
+        for baseline, revised, setback in zip(before, after, (0.25, 0.75), strict=True):
+            with self.subTest(z=revised["z_mm"]):
+                self.assertEqual(revised["holes"], 1)
+                self.assertEqual(revised["hole_bounds_mm"], baseline["hole_bounds_mm"])
+                self.assertAlmostEqual(revised["y_min"], setback)
+                self.assertEqual(revised["y_max"], baseline["y_max"])
+
+        with TemporaryDirectory() as folder:
+            report = export_and_validate(chamfered, Path(folder) / "chamfered-enclosure.stl")
+        self.assertTrue(report["watertight"])
+        self.assertEqual(report["body_count"], 1)
+        self.assertAlmostEqual(report["volume_mm3"], 410)
+
+    def test_outside_edge_chamfer_uses_sides_in_remaining_axis_order(self):
+        chamfered = chamfer_outside_edge(self.block, "z", ("max", "min"), 1)
+
+        self.assert_solid(chamfered, 238)
+        for y, x_max in ((0.25, 9.25), (0.75, 9.75), (2, 10)):
+            with self.subTest(y=y):
+                spans = probe_mesh(chamfered, 0, [y, 1.6])["spans"]
+                self.assertEqual(len(spans), 1)
+                self.assertAlmostEqual(spans[0]["min_mm"], 0)
+                self.assertAlmostEqual(spans[0]["max_mm"], x_max)
+
+    def test_outside_edge_chamfer_rejects_invalid_parameters(self):
+        for axis, sides, size in (
+            ("t", ("min", "min"), 1),
+            ("x", ("min",), 1),
+            ("x", ("minimum", "max"), 1),
+            ("x", ("min", "max"), 0),
+            ("x", ("min", "max"), float("nan")),
+            ("x", ("min", "max"), 7),
+        ):
+            with self.subTest(axis=axis, sides=sides, size=size):
+                with self.assertRaises(ValueError):
+                    chamfer_outside_edge(self.block, axis, sides, size)
 
     def test_export_validates_stl_and_reports_section_deltas(self):
         with TemporaryDirectory() as folder:
