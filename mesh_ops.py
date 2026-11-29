@@ -304,6 +304,80 @@ def chamfer_outside_edge(
     return result
 
 
+def _make_sloped_band(
+    y1: float,
+    z1: float,
+    y2: float,
+    z2: float,
+    x_min: float,
+    x_max: float,
+    band_height: float,
+) -> trimesh.Trimesh:
+    """Build a solid prism of height band_height directly above (y1, z1) -> (y2, z2)."""
+    verts = np.array(
+        [
+            [x_min, y1, z1],
+            [x_min, y2, z2],
+            [x_min, y2, z2 + band_height],
+            [x_min, y1, z1 + band_height],
+            [x_max, y1, z1],
+            [x_max, y2, z2],
+            [x_max, y2, z2 + band_height],
+            [x_max, y1, z1 + band_height],
+        ],
+        dtype=float,
+    )
+    faces = np.array(
+        [
+            [0, 1, 2], [0, 2, 3],
+            [4, 6, 5], [4, 7, 6],
+            [0, 4, 5], [0, 5, 1],
+            [2, 6, 7], [2, 7, 3],
+            [0, 3, 7], [0, 7, 4],
+            [1, 5, 6], [1, 6, 2],
+        ],
+        dtype=int,
+    )
+    prism = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
+    prism.fix_normals()
+    return prism
+
+
+def sloped_flange(
+    mesh: trimesh.Trimesh,
+    y1: float,
+    z1: float,
+    y2: float,
+    z2: float,
+    offset_x_mm: float,
+    band_height_mm: float,
+    x_range: Sequence[float],
+    steps: int = 2,
+) -> trimesh.Trimesh:
+    """Add a stepped outward X-flange along the sloped bottom edge (y1, z1) -> (y2, z2)."""
+    if offset_x_mm <= 0 or band_height_mm <= 0 or steps < 1:
+        raise ValueError("offset_x_mm, band_height_mm must be > 0 and steps >= 1")
+    x_min, x_max = float(x_range[0]), float(x_range[1])
+    parts: list[trimesh.Trimesh] = [mesh]
+
+    for i in range(1, steps + 1):
+        # Tallest band gets smallest X offset; lowest band gets full offset_x_mm
+        x_frac = i / steps
+        h_frac = (steps - i + 1) / steps
+        band = trimesh.boolean.intersection(
+            [mesh, _make_sloped_band(y1, z1, y2, z2, x_min, x_max, band_height_mm * h_frac)],
+            engine="manifold",
+        )
+        if band.is_empty:
+            continue
+        for sign in (-1.0, 1.0):
+            shifted = band.copy()
+            shifted.apply_translation([sign * offset_x_mm * x_frac, 0.0, 0.0])
+            parts.append(shifted)
+
+    return _solid_after_edit(trimesh.boolean.union(parts, engine="manifold"))
+
+
 def export_and_validate(
     mesh: trimesh.Trimesh,
     out_stl: str | Path,
