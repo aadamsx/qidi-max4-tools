@@ -93,6 +93,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
+<li><a href="#cli-help">Command-line help</a></li>
 <li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
 <li><a href="#orca-alpha-to-print">Orca Alpha to print</a></li>
 <li><a href="#mesh-audit">Inspect an STL mesh</a></li>
@@ -504,11 +505,7 @@ qidi tune --help</code></pre></div>
 </section>
 <section aria-labelledby="direct-tools"><h2 id="direct-tools">Standalone tools and integrations</h2>
 <p>Use the <a href="#standalone-examples">copy and paste script examples</a> to get started. The tables below list the script arguments. See the <a href="#bridge-tool-examples">bridge tool examples</a> for individual Moonraker and Orca Alpha calls.</p>
-<p>Each script below prints usage and examples with <code>--help</code>. Put a command name before <code>--help</code> to see that command’s options.</p>
-<div class="snippet"><div class="snippet-bar"><span>Read help for a tool or subcommand</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
-  ./modeling-venv/bin/python -B mesh_ops.py --help &amp;&amp;
-  ./modeling-venv/bin/python -B mesh_audit.py --help &amp;&amp;
-  ./modeling-venv/bin/python -B qidi.py upload --help)</code></pre></div>
+<p>See the <a href="#cli-help">copyable help commands for each script and subcommand</a>.</p>
 <h3 id="job-utilities">Project setup, slicing, and audits</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>init_grip_project.py [--project NAME] [--source-dir DIR] [--bed-type TYPE] [--mesh PATH] [--printer-json PATH] [--process-json PATH] [--filament-json PATH]</code></td><td>Write a starter TOML and copy the resolved inputs into a new project. The <a href="#initialize-project">initialization walkthrough</a> lists all defaults and missing-input behavior.</td></tr>
@@ -543,6 +540,65 @@ qidi tune --help</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Run the three test suites</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>cd '/Users/aaron/Documents/QIDI Max4/tools'
 /opt/homebrew/bin/python3 -B -m unittest -v test_auto_slice test_init_grip_project test_qidi</code></pre></div>
 <p>Run the <a href="#mesh-audit-tests">mesh audit</a> and <a href="#mesh-reinforce-tests">mesh reinforcement</a> test suites with the modeling environment.</p>
+</section>
+<section aria-labelledby="cli-help"><h2 id="cli-help">Command-line help</h2>
+<p>Paste any block into iTerm to print usage and examples for that group. These commands use the <a href="#mesh-tool-dependencies">modeling Python environment</a> and run without opening an app or connecting to the printer. To run just one command, change to the tools directory first.</p>
+<h3 id="cli-help-tools">Script help</h3>
+<div class="snippet"><div class="snippet-bar"><span>Mesh tools</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  ./modeling-venv/bin/python -B mesh_audit.py --help
+  ./modeling-venv/bin/python -B mesh_hole_fill.py --help
+  ./modeling-venv/bin/python -B mesh_ops.py --help
+  ./modeling-venv/bin/python -B mesh_probe.py --help
+  ./modeling-venv/bin/python -B mesh_ramp.py --help
+  ./modeling-venv/bin/python -B mesh_reinforce.py --help
+  ./modeling-venv/bin/python -B mesh_wall_thicken.py --help
+)</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Project, slicing, and print tools</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  ./modeling-venv/bin/python -B audit_gcode.py --help
+  ./modeling-venv/bin/python -B audit_tree_support.py --help
+  ./modeling-venv/bin/python -B auto_slice.py --help
+  ./modeling-venv/bin/python -B init_grip_project.py --help
+  ./modeling-venv/bin/python -B print_max4.py --help
+  ./modeling-venv/bin/python -B qidi.py --help
+  ./modeling-venv/bin/python -B slice_max4.py --help
+)</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Application and bridge tools</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  ./modeling-venv/bin/python -B orca_alpha_cli.py --help
+  ./modeling-venv/bin/python -B orca_alpha_mcp.py --help
+  ./modeling-venv/bin/python -B printer_mcp.py --help
+  ./modeling-venv/bin/python -B solidcraft_mcp.py --help
+)</code></pre></div>
+<h3 id="cli-help-subcommands">Subcommand help</h3>
+<div class="snippet"><div class="snippet-bar"><span>QIDI subcommands</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  ./modeling-venv/bin/python -B qidi.py status --help
+  ./modeling-venv/bin/python -B qidi.py ping --help
+  ./modeling-venv/bin/python -B qidi.py history --help
+  ./modeling-venv/bin/python -B qidi.py slice --help
+  ./modeling-venv/bin/python -B qidi.py upload --help
+  ./modeling-venv/bin/python -B qidi.py audit --help
+  ./modeling-venv/bin/python -B qidi.py preview --help
+  ./modeling-venv/bin/python -B qidi.py tune --help
+  ./modeling-venv/bin/python -B qidi.py refill --help
+  ./modeling-venv/bin/python -B qidi.py pause --help
+  ./modeling-venv/bin/python -B qidi.py resume --help
+  ./modeling-venv/bin/python -B qidi.py cancel --help
+)</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Legacy print subcommands</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  ./modeling-venv/bin/python -B print_max4.py status --help
+  ./modeling-venv/bin/python -B print_max4.py pause --help
+  ./modeling-venv/bin/python -B print_max4.py resume --help
+  ./modeling-venv/bin/python -B print_max4.py cancel --help
+)</code></pre></div>
 </section>
 <section aria-labelledby="bridge-tool-examples"><h2 id="bridge-tool-examples">Moonraker and Orca Alpha tool examples</h2>
 <p>Copy one block at a time into iTerm. The helpers use the <a href="#bridge-utilities">configured MCP bridges</a>. Replace uppercase placeholders with your own filenames, paths, or camera name. See <a href="#orca-alpha-to-print">the full Alpha-to-print walkthrough</a> for the complete sequence.</p>
@@ -1391,6 +1447,7 @@ File: thickened.stl | watertight=True | faces=140
 <tr><td><code>angled_plane_cut(mesh, y1, z1, y2, z2, x_range, y_range, side="above")</code></td><td>Remove material on the specified side of the line through two YZ points, within the X and Y ranges. Use <code>side="below"</code> to trim the underside. The two Y coordinates must differ. The cutter is an eight-vertex Trimesh prism.</td></tr>
 <tr><td><code>radial_thicken(mesh, radius_mm, clip_box, angles_deg=(-180, -150, -120, -90, -60, -30, 0), steps=1, *, mask=None)</code></td><td>Shift copies of the original mesh in the XZ plane, merge them, and clip the merged additions to <code>clip_box</code> before unioning them with the original. Angles run from +X toward +Z. The defaults sweep the lower half from −X through −Z to +X. Set <code>steps</code> to sample equally spaced radii up to <code>radius_mm</code>. An optional closed solid <code>mask</code>, such as a cylinder along Y, further limits the additions.</td></tr>
 <tr><td><code>chamfer_outside_edge(mesh, edge_axis, sides, size_mm)</code></td><td>Use a Manifold difference to cut a 45° bevel along one full exterior bounding-box edge. Set <code>edge_axis</code> to <code>"x"</code>, <code>"y"</code>, or <code>"z"</code>. Choose <code>"min"</code> or <code>"max"</code> for the two remaining axes in XYZ order. The positive <code>size_mm</code> gives the distance cut back on each adjacent face. See the <a href="#mesh-ops-chamfer-demo">open-top enclosure example</a>.</td></tr>
+<tr><td><code>flush_trim_axis(mesh, axis, keep_range, clip_bounds)</code></td><td>Subtract material outside <code>keep_range</code> along <code>axis</code> within the supplied <code>clip_bounds</code>. Select <code>"x"</code>, <code>"y"</code>, or <code>"z"</code>. Pass <code>(min_keep, max_keep)</code> and <code>(min_xyz, max_xyz)</code> with finite, strictly ordered bounds in millimeters. The cut preserves material outside the clip box and returns a validated solid. See the <a href="#mesh-ops-flush-trim-demo">synthetic trim example</a>.</td></tr>
 <tr><td><code>export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)</code></td><td>Check the mesh and the reloaded STL for a watertight single body before writing a fresh STL. Return a Python dictionary with bounds, volume, and the volume delta when a baseline is supplied. Give <code>z_list</code> to include cross-section results from the <code>mesh_audit.py</code> library, with a comparison when there is a baseline.</td></tr>
 </tbody></table></div>
 <p>Use <code>make_box</code> to supply mesh objects for <code>clip_box</code>, <code>cut_box</code>, and <code>copy_box</code>. The edit helpers work with solid mesh inputs and return meshes. Choose a fresh path when exporting each revision.</p>
@@ -1544,6 +1601,24 @@ Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
 <li><strong>Check the exterior.</strong> The <code>Island 1 -&gt; 1</code> row shows the minimum Y moving inward by 0.25 mm at Z = 5.25 and by 0.75 mm at Z = 5.75. The Z probe at X = 3.1, Y = 0.25 finds material up to 5.25 mm. The export reports one watertight body and 6 mm³ removed.</li>
 </ul>
 <p><code>midY(...) Xspan</code> samples section vertices near the midpoint of the slice. The matched <code>Hole</code> row gives the bounds of the cavity contour itself.</p>
+<h3 id="mesh-ops-flush-trim-demo">Trim a block to a flush span</h3>
+<p>This in-memory example uses the entire 10 × 6 × 4 mm block as its clip box. It cuts off 2 mm from each end along X.</p>
+<div class="snippet"><div class="snippet-bar"><span>Trim both ends of a synthetic block</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  ./modeling-venv/bin/python -B - &lt;&lt;'PY_TRIM'
+from mesh_ops import flush_trim_axis, make_box
+
+bounds = ((0, 0, 0), (10, 6, 4))
+block = make_box(*bounds)
+trimmed = flush_trim_axis(block, "x", (2, 8), bounds)
+print(f"Before X bounds in mm: {block.bounds[:, 0].tolist()}")
+print(f"After X bounds in mm: {trimmed.bounds[:, 0].tolist()}")
+print(f"Volume: {trimmed.volume:g} mm³")
+print(f"Watertight: {trimmed.is_watertight}. Bodies: {trimmed.body_count}.")
+PY_TRIM
+)</code></pre></div>
+<p>The original X bounds remain 0–10 mm. The result spans X = 2–8 mm, has a volume of 144 mm³, and is one watertight body.</p>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>
