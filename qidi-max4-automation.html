@@ -1309,6 +1309,10 @@ PYTHON</code></pre></div>
 <p>The tests generate synthetic STLs in a temporary directory and exercise the recipe, geometry checks, and output files. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_reinforce.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline reinforcement suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_reinforce)</code></pre></div>
+<p>The synthetic display stand test applies a pre-made wedge-shaped STL to a 24 × 14 × 4 mm platform with a separate rectangular opening. It checks that the result is one watertight body. At Z = 3.5 mm, where the wedge overlaps the platform, <code>mesh_audit.py --compare</code> reports the same opening bounds and island and hole counts. At Z = 5 mm, it reports an added island through the wedge.</p>
+<div class="snippet"><div class="snippet-bar"><span>Run the synthetic display stand test</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python -B -m unittest -v \
+    test_mesh_reinforce.MeshReinforceTests.test_sloped_display_stand_addition_preserves_opening)</code></pre></div>
 </section>
 <section aria-labelledby="mesh-tools-iterm"><h2 id="mesh-tools-iterm">Practical notes for running the mesh tools in iTerm</h2>
 <ul>
