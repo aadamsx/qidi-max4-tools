@@ -104,6 +104,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
 <li><a href="#mesh-hole-fill">Scan hole bands and export candidate plugs</a></li>
 <li><a href="#mesh-ramp">Generate a sloped prism</a></li>
+<li><a href="#mesh-wall-thicken">Thicken an STL wall</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
 <li><a href="#mesh-reinforce-keepouts">Preserve clearances with keep-outs</a></li>
 <li><a href="#mesh-tools-iterm">Run the mesh tools in iTerm</a></li>
@@ -331,6 +332,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><a href="#mesh-audit"><code>mesh_audit.py</code></a></td><td>Inspect STL bounds, topology, and cross-sections. <a href="#mesh-audit-compare">Compare two meshes</a> or <a href="#mesh-audit-measurements">measure wall thickness and steps</a>.</td></tr>
 <tr><td><a href="#mesh-hole-fill"><code>mesh_hole_fill.py</code></a></td><td>Track cross-section holes across Z samples and export candidate box plugs and a starter reinforcement recipe.</td></tr>
 <tr><td><a href="#mesh-ramp"><code>mesh_ramp.py</code></a></td><td>Generate a watertight sloped STL prism from explicit bounds, axes, and endpoint heights.</td></tr>
+<tr><td><a href="#mesh-wall-thicken"><code>mesh_wall_thicken.py</code></a></td><td>Thicken a wall along one axis within a clip box and optionally save a JSON summary.</td></tr>
 <tr><td><a href="#mesh-reinforce"><code>mesh_reinforce.py</code></a></td><td>Merge STL additions within named TOML boxes, honor optional keep-outs, and record the result in JSON.</td></tr>
 <tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
 <tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
@@ -345,6 +347,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><a href="#mesh-audit-tests"><code>test_mesh_audit.py</code></a></td><td>Offline mesh audit tests with a synthetic STL and temporary reports.</td></tr>
 <tr><td><a href="#mesh-hole-fill-tests"><code>test_mesh_hole_fill.py</code></a></td><td>Offline tests for hole-band tracking and candidate export with synthetic geometry.</td></tr>
 <tr><td><a href="#mesh-ramp-tests"><code>test_mesh_ramp.py</code></a></td><td>Offline tests for ramp geometry, bounds validation, and exclusive STL export.</td></tr>
+<tr><td><a href="#mesh-wall-thicken-tests"><code>tests/test_mesh_wall_thicken.py</code></a></td><td>Offline tests for wall growth, opening clearance, incremental fill, and mesh integrity.</td></tr>
 <tr><td><a href="#mesh-reinforce-tests"><code>test_mesh_reinforce.py</code></a></td><td>Offline reinforcement tests with synthetic STL fixtures.</td></tr>
 <tr><td><code>test_init_grip_project.py</code></td><td>Offline tests for input discovery, overrides, recipe creation, and project isolation.</td></tr></tbody></table></div>
 <p>The active bridge registrations are read from <code>/Users/aaron/.codex/config.toml</code>. The reference copies are <code>/Users/aaron/Documents/QIDI Max4/config/codex-mcp.toml</code>, <code>orca-alpha-mcp.toml</code>, and <code>grok-qidi-mcp.toml</code> in that same config directory.</p>
@@ -436,6 +439,8 @@ qidi tune --help</code></pre></div>
 <p>Use to find which Z samples contain the same enclosed cross-section hole or prepare a candidate box plug for review. Follow the <a href="#mesh-hole-fill">synthetic frame example</a>.</p>
 <h4 id="example-mesh-ramp"><code>mesh_ramp.py</code></h4>
 <p>Use to generate a constant-width prism with a linear slope. Follow the <a href="#mesh-ramp">synthetic ramp example</a> and check the midpoint height with <code>mesh_audit.py</code>.</p>
+<h4 id="example-mesh-wall-thicken"><code>mesh_wall_thicken.py</code></h4>
+<p>Use to grow a wall outward along one model axis. Follow the <a href="#mesh-wall-thicken">synthetic enclosure example</a> to check the wall and its opening after the change.</p>
 <h4 id="example-mesh-reinforce"><code>mesh_reinforce.py</code></h4>
 <p>Use to apply pre-modeled STL additions within named boxes and save the result with a JSON report. See the <a href="#mesh-reinforce">reinforcement recipe and command</a> and the <a href="#mesh-reinforce-keepouts">keep-out example</a>.</p>
 <h4 id="example-audit-gcode"><code>audit_gcode.py</code></h4>
@@ -499,6 +504,7 @@ qidi tune --help</code></pre></div>
 <tr><td><code>mesh_audit.py STL [--compare PATH] [--z-list LIST] [--z-min MM] [--z-max MM] [--z-step MM] [--y-band MM] [--wall-thickness AXIS U V] [--step AXIS SIDE U1 V1 U2 V2] [--json-out PATH]</code></td><td>Inspect a local mesh or compare two meshes with NumPy and Trimesh. See the <a href="#mesh-audit-reference">argument and report reference</a>.</td></tr>
 <tr><td><code>mesh_hole_fill.py MESH [--z-list LIST | --z-min MM --z-max MM --z-step MM] [--hole N] [--emit-dir DIR]</code></td><td>Scan for recurring holes. Supply a new output directory to export candidates. See the <a href="#mesh-hole-fill-options">scan and export options</a>.</td></tr>
 <tr><td><code>mesh_ramp.py --min-xyz X Y Z --max-xyz X Y Z [--axis AXIS] [--height-axis AXIS] --start-height MM --end-height MM --output PATH</code></td><td>Write a sloped prism to a fresh STL path. See <a href="#mesh-ramp">axis and height conventions</a>.</td></tr>
+<tr><td><code>mesh_wall_thicken.py --source PATH --output PATH --axis AXIS --offset MM --min-xyz X Y Z --max-xyz X Y Z [--steps N] [--report PATH] [--overwrite]</code></td><td>Shift, clip, and union the STL using the <a href="#mesh-wall-thicken">wall thickening options</a>.</td></tr>
 <tr><td><code>mesh_reinforce.py RECIPE.toml</code></td><td>Apply ordered STL unions within the recipe’s <a href="#mesh-reinforce">named bounds</a>. Optional <a href="#mesh-reinforce-keepouts">keep-outs</a> clip the additions before union.</td></tr>
 <tr><td><code>audit_gcode.py RUN_DIR</code></td><td>Read <code>sliced/plate_1.gcode</code> and both Orca CLI logs. Print JSON metrics across all layers. Exit status <code>2</code> means the audit was unavailable.</td></tr>
 <tr><td><code>audit_tree_support.py RUN_DIR --part LABEL --z MM [MM ...]</code></td><td>Check direct backing at the specified layer heights in millimeters. Use the STL basename or exact Orca object label. Exit codes are <code>0</code> for clear, <code>1</code> for findings, and <code>2</code> for unknown.</td></tr>
@@ -1237,6 +1243,58 @@ Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
 <div class="snippet"><div class="snippet-bar"><span>Run the offline ramp suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest -v test_mesh_ramp)</code></pre></div>
 </section>
+<section aria-labelledby="mesh-wall-thicken"><h2 id="mesh-wall-thicken">Thicken an STL wall</h2>
+<p><code>mesh_wall_thicken.py</code> shifts copies of the input STL along one model axis, clips them to an XYZ box, and unions the clipped geometry into the source using Manifold3D. Use <a href="#mesh-tool-dependencies"><code>modeling-venv</code></a>.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Option</th><th scope="col">Use</th></tr></thead><tbody>
+<tr><td><code>--source</code>, <code>--output</code></td><td>Give the input STL and a fresh output STL path. <code>--overwrite</code> permits replacing an existing output STL.</td></tr>
+<tr><td><code>--axis</code>, <code>--offset</code></td><td>Choose <code>x</code>, <code>y</code>, or <code>z</code> and a nonzero signed shift in millimeters.</td></tr>
+<tr><td><code>--min-xyz</code>, <code>--max-xyz</code></td><td>Set the lower and upper corners of the clip box in model-space millimeters. The box limits where shifted copies can add material.</td></tr>
+<tr><td><code>--steps</code></td><td>Defaults to 1. Use smaller increments when the full shift would leave gaps between thin wall sections.</td></tr>
+<tr><td><code>--report</code></td><td>Optionally save JSON with the shift settings, output bounds, source and output volumes, volume delta, watertight status, and body count. Choose a fresh report path because the tool writes directly to the supplied path.</td></tr>
+</tbody></table></div>
+<h3 id="mesh-wall-thicken-demo">Thicken and audit a synthetic enclosure</h3>
+<p>This example makes a 14 × 12 × 10 mm open-top enclosure with a rectangular opening through the right wall. The wall is 2 mm thick, so a +4.5 mm shift in three 1.5 mm increments fills the new wall across X. The opening runs parallel to the shift axis and has a constant profile through the wall. Check openings separately on other meshes because shifted copies can fill some cutouts.</p>
+<div class="snippet"><div class="snippet-bar"><span>Build, thicken, and audit the enclosure</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  tools="$HOME/Documents/QIDI Max4/tools"
+  python="$tools/modeling-venv/bin/python"
+  wall_dir=$(mktemp -d /tmp/qidi-wall-demo.XXXXXXXX)
+  "$python" -B - "$wall_dir/source.stl" &lt;&lt;'PYTHON'
+import sys
+
+import trimesh
+from manifold3d import Manifold
+
+outer = Manifold.cube((14, 12, 10))
+cavity = Manifold.cube((10, 8, 9)).translate((2, 2, 2))
+opening = Manifold.cube((4, 2, 2)).translate((11, 5, 4))
+enclosure = (outer - cavity - opening).to_mesh()
+trimesh.Trimesh(vertices=enclosure.vert_properties[:, :3],
+                faces=enclosure.tri_verts).export(sys.argv[1])
+PYTHON
+  "$python" -B "$tools/mesh_wall_thicken.py" \
+    --source "$wall_dir/source.stl" --output "$wall_dir/thickened.stl" \
+    --axis x --offset 4.5 --steps 3 \
+    --min-xyz 14 0 0 --max-xyz 18.5 12 10 \
+    --report "$wall_dir/thickened.json"
+  "$python" -B "$tools/mesh_audit.py" "$wall_dir/source.stl" \
+    --compare "$wall_dir/thickened.stl" --z-list 5,7
+  for mesh in "$wall_dir/source.stl" "$wall_dir/thickened.stl"; do
+    "$python" -B "$tools/mesh_audit.py" "$mesh" --z-list 5,7 \
+      --wall-thickness x 6 5 --wall-thickness x 3 7
+  done
+  printf 'Saved demo files to %s\n' "$wall_dir"
+)</code></pre></div>
+<ul>
+<li>The thickener should print <code>watertight=True</code>, <code>bodies=1</code>, and <code>delta=+522.0 mm³</code>. The comparison should show X max increasing from 14 to 18.5 mm.</li>
+<li>The comparison shows one island at both heights. At Z = 7, the cavity stays a closed hole in the cross-section with X bounds of 2–12 mm and Y bounds of 2–10 mm. At Z = 5, the right-wall opening connects the cavity to the outside, so the audit reports zero closed holes in that cross-section.</li>
+<li>The X-axis probe at Y = 6, Z = 5 crosses the opening. Both STLs show only the opposite wall from X = 0 to 2 mm.</li>
+<li>The probe at Y = 3, Z = 7 crosses solid wall. The right-hand material span grows from X = 12–14 mm to X = 12–18.5 mm. The continuous span confirms the added wall is solid along that line.</li>
+</ul>
+<h3 id="mesh-wall-thicken-tests">Run the wall thickening tests</h3>
+<div class="snippet"><div class="snippet-bar"><span>Run the offline synthetic enclosure tests</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python -B -m unittest discover -s tests -p test_mesh_wall_thicken.py)</code></pre></div>
+</section>
 <section aria-labelledby="mesh-reinforce"><h2 id="mesh-reinforce">Reinforce an STL in named regions</h2>
 <p><code>mesh_reinforce.py</code> merges separately modeled STL additions into a source STL and writes a JSON record. Use the workspace’s <a href="#mesh-tool-dependencies"><code>modeling-venv</code></a>, which includes the Manifold3D boolean engine. See the <a href="#mesh-tools-iterm">iTerm notes</a> before rerunning with the same recipe. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/mesh_reinforce.py">Reinforcement tool source</a>.</p>
 <p>To generate the sample files and compare both meshes in one step, use the <a href="#mesh-reinforce-demo">complete reinforcement demo</a>.</p>
@@ -1631,13 +1689,13 @@ support_object_xy_distance
 <li><strong>Expected material differs from the loaded spool.</strong> Check the filament preset in the TOML and the slicer’s effective material in <code>effective-settings.json</code>. The audit evaluates toolpaths using the saved settings.</li></ul>
 </section>
 <section aria-labelledby="mesh-tool-dependencies"><h2 id="mesh-tool-dependencies">Appendix · Mesh tool dependencies</h2>
-<p>This appendix covers <code>mesh_audit.py</code>, <code>mesh_hole_fill.py</code>, <code>mesh_ramp.py</code>, <code>mesh_reinforce.py</code>, and their synthetic demos and offline tests. The hole-band tool uses the audit’s dependencies for scanning and Trimesh to export box STLs. The ramp generator uses Trimesh for extrusion, STL export, and validation. The synthetic frame and sample union use Manifold3D. Reinforcement uses the standard-library <code>tomllib</code> module, available from Python 3.11. The versions below were verified on Homebrew Python 3.14.6. They require Python 3.12 or later, and NetworkX 3.7 excludes Python 3.14.1.</p>
+<p>This appendix covers <code>mesh_audit.py</code>, <code>mesh_hole_fill.py</code>, <code>mesh_ramp.py</code>, <code>mesh_wall_thicken.py</code>, <code>mesh_reinforce.py</code>, and their synthetic demos and offline tests. The hole-band tool uses the audit’s dependencies for scanning and Trimesh to export box STLs. The ramp generator uses Trimesh for extrusion, STL export, and validation. Reinforcement, wall thickening, and the synthetic fixtures that use booleans need Manifold3D. Reinforcement uses the standard-library <code>tomllib</code> module, available from Python 3.11. The versions below were verified on Homebrew Python 3.14.6. They require Python 3.12 or later, and NetworkX 3.7 excludes Python 3.14.1.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Package</th><th scope="col">Verified version</th><th scope="col">Used for</th></tr></thead><tbody>
 <tr><td><code>numpy</code></td><td>2.5.4</td><td>Geometry and numeric operations in the mesh tools.</td></tr>
 <tr><td><code>trimesh</code></td><td>5.1.1</td><td>STL loading, cross-sections, mesh validation, and export in the tools and demos.</td></tr>
-<tr><td><code>scipy</code></td><td>1.18.1</td><td>Trimesh’s spatial indexing for section paths and connectivity checks for ramp generation and reinforcement.</td></tr>
+<tr><td><code>scipy</code></td><td>1.18.1</td><td>Trimesh’s spatial indexing for section paths and connectivity checks for ramp generation, wall thickening, and reinforcement.</td></tr>
 <tr><td><code>networkx</code></td><td>3.7</td><td>Trimesh’s section graphs and closed-loop traversal.</td></tr>
-<tr><td><code>manifold3d</code></td><td>3.5.4</td><td>Reinforcement booleans and synthetic fixtures that build solids with holes or combine solids. The audit CLI can inspect standard STLs without this boolean engine.</td></tr>
+<tr><td><code>manifold3d</code></td><td>3.5.4</td><td>Wall thickening and reinforcement booleans, and synthetic fixtures that build solids with holes or combine solids. The audit CLI can inspect standard STLs without this boolean engine.</td></tr>
 </tbody></table></div>
 <p>To set up a fresh environment on this Mac, use the commands below. If the environment already exists, use the dependency check to see its versions.</p>
 <div class="snippet"><div class="snippet-bar"><span>Create a fresh mesh tools environment</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi_tools="$HOME/Documents/QIDI Max4/tools"
