@@ -601,8 +601,10 @@ def print_feature_comparison(before: dict, after: dict, features: dict) -> None:
             print(f"    {label:<{labels}} | {first:<{baseline_width}} | {second:<{compared_width}} | {delta}")
 
 
-def print_comparison(baseline: dict, compared: dict) -> None:
+def print_comparison(baseline: dict, compared: dict, *, compared_bodies: str | None = None) -> None:
     print(f"Compared file: {Path(compared['source_file']).name} | watertight={compared['watertight']} | faces={compared['faces']}")
+    if compared_bodies is not None:
+        print(compared_bodies)
     print("Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]")
     for label, key in (("Extents", "extents_xyz"), ("Min", "min"), ("Max", "max")):
         print(f"  {label}: {baseline['bounds_mm'][key]} | {compared['bounds_mm'][key]} | {compared['bounds_delta_mm'][key]}")
@@ -646,7 +648,8 @@ def main() -> None:
             "  ./modeling-venv/bin/python -B mesh_audit.py before.stl --compare after.stl \\\n"
             "    --z-list 5,7 --json-out comparison.json\n"
             "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --wall-thickness x 6 5\n"
-            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --bodies"
+            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --bodies\n"
+            "  ./modeling-venv/bin/python -B mesh_audit.py before.stl --bodies --compare after.stl"
         ),
     )
     parser.add_argument(
@@ -676,7 +679,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--bodies", action="store_true",
-        help="Print connected bodies in the input mesh (the baseline for --compare).",
+        help="Print connected bodies under each file header. With --compare, report both meshes.",
     )
     parser.add_argument("--json-out", help="Write the full JSON report to a new file")
     args = parser.parse_args()
@@ -714,13 +717,16 @@ def main() -> None:
         report["steps"] = [measure_step(mesh, axis, side, point_pair) for axis, side, point_pair in steps]
 
     print(f"File: {src.name} | watertight={report['watertight']} | faces={report['faces']}")
+    compared_bodies = None
     if args.bodies:
         # mesh_ops reuses the audit functions when exporting comparisons.
         from mesh_ops import format_body_report
 
         print(format_body_report(mesh))
+        if compared_mesh is not None:
+            compared_bodies = format_body_report(compared_mesh[1])
     if "compare" in report:
-        print_comparison(report, report["compare"])
+        print_comparison(report, report["compare"], compared_bodies=compared_bodies)
     else:
         bounds = report["bounds_mm"]
         print(f"Bounds XYZ: {bounds['extents_xyz']} mm | min={bounds['min']} | max={bounds['max']}")

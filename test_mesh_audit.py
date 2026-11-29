@@ -102,7 +102,7 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
         self.assertEqual(self.source.read_bytes(), source_bytes)
 
-    def test_cli_lists_positional_mesh_bodies_without_changing_inputs(self):
+    def test_cli_lists_both_compared_mesh_bodies_without_changing_inputs(self):
         box = mesh_audit.trimesh.creation.box(extents=[10, 10, 10])
         dust = mesh_audit.trimesh.creation.box(extents=[0.05, 0.05, 0.05])
         dust.apply_translation([12, 0, 0])
@@ -122,20 +122,42 @@ class MeshAuditTests(unittest.TestCase):
         )
 
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-        summary = result.stdout.split(f"Compared file: {comparison.name}")[0]
-        self.assertEqual(result.stdout.count("Connected bodies:"), 1)
-        self.assertIn("Connected bodies: 2", summary)
-        volumes = [
+        baseline, compared_header, after_header = result.stdout.partition(
+            f"Compared file: {comparison.name} |",
+        )
+        compared, bounds_header, _ = after_header.partition(
+            "Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]",
+        )
+        self.assertTrue(baseline.startswith(f"File: {source.name} |"))
+        self.assertTrue(compared_header and bounds_header, result.stdout)
+        self.assertEqual(result.stdout.count("Connected bodies:"), 2)
+        self.assertIn("Connected bodies: 2", baseline)
+        self.assertIn("Connected bodies: 1", compared)
+        baseline_volumes = [
             float(line.split("volume=", 1)[1].split()[0])
-            for line in summary.splitlines() if "volume=" in line
+            for line in baseline.splitlines() if "volume=" in line
         ]
-        self.assertEqual(len(volumes), 2)
-        self.assertEqual(volumes[0], 1000)
-        self.assertAlmostEqual(volumes[1], 0.05 ** 3)
-        self.assertIn(f"Compared file: {comparison.name}", result.stdout)
-        self.assertIn("Delta [dx, dy, dz]", result.stdout)
+        self.assertEqual(len(baseline_volumes), 2)
+        self.assertEqual(baseline_volumes[0], 1000)
+        self.assertAlmostEqual(baseline_volumes[1], 0.05 ** 3)
+        compared_volumes = [
+            float(line.split("volume=", 1)[1].split()[0])
+            for line in compared.splitlines() if "volume=" in line
+        ]
+        self.assertEqual(compared_volumes, [1000])
         self.assertEqual(source.read_bytes(), source_bytes)
         self.assertEqual(comparison.read_bytes(), comparison_bytes)
+
+    def test_cli_lists_one_mesh_with_bodies_without_compare(self):
+        code, stdout, stderr = self.run_main(self.source, "--bodies", "--z-list", "5")
+
+        self.assertEqual((code, stderr), (0, ""))
+        header, count, component, bounds, *_ = stdout.splitlines()
+        self.assertTrue(header.startswith(f"File: {self.source.name} |"))
+        self.assertEqual(count, "Connected bodies: 1")
+        self.assertIn("volume=16800 mm³", component)
+        self.assertTrue(bounds.startswith("Bounds XYZ:"))
+        self.assertNotIn("Compared file:", stdout)
 
     def test_compare_reports_bounds_and_pairs_slices_in_requested_order(self):
         left = mesh_audit.trimesh.creation.box(extents=[6, 5, 25])
