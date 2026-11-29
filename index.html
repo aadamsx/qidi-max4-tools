@@ -1285,12 +1285,42 @@ PYTHON
   done
   printf 'Saved demo files to %s\n' "$wall_dir"
 )</code></pre></div>
+<h3 id="mesh-wall-thicken-output">Read the wall thickening demo output</h3>
+<p>These results come from running the command above. The comparison shows <code>source.stl</code> under Baseline and <code>thickened.stl</code> under Compared.</p>
+<div class="snippet"><div class="snippet-bar"><span>Wall thickener summary</span></div><pre tabindex="0"><code>watertight=True | bodies=1 | vol=1554.0 mm³ (delta=+522.0 mm³)
+bounds=[[0.0, 0.0, 0.0], [18.5, 12.0, 10.0]]</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span><code>mesh_audit.py --compare</code> at Z = 5 and 7 mm</span></div><pre tabindex="0"><code>File: source.stl | watertight=True | faces=48
+Compared file: thickened.stl | watertight=True | faces=140
+Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
+  Extents: [14.0, 12.0, 10.0] | [18.5, 12.0, 10.0] | [4.5, 0.0, 0.0]
+  Min: [0.0, 0.0, 0.0] | [0.0, 0.0, 0.0] | [0.0, 0.0, 0.0]
+  Max: [14.0, 12.0, 10.0] | [18.5, 12.0, 10.0] | [4.5, 0.0, 0.0]
+  Z=  5.00 mm
+    Baseline: X[  0.00,  14.00] (span 14.00) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(6.0) Xspan=14.0mm
+    Compared: X[  0.00,  18.50] (span 18.50) | Y[  0.00,  12.00] (span 12.00) | ent=1 | closed_loops=1 | islands=1 | holes=0 | midY(6.0) Xspan=18.5mm
+    Delta span: X +4.5 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                      | Compared                      | Delta
+    Island 1 -&gt; 1  | X[0.00, 14.00] Y[0.00, 12.00] | X[0.00, 18.50] Y[0.00, 12.00] | X[+0.00, +4.50] Y[+0.00, +0.00]
+  Z=  7.00 mm
+    Baseline: X[  0.00,  14.00] (span 14.00) | Y[  0.00,  12.00] (span 12.00) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(6.0) Xspan=12.0mm
+    Compared: X[  0.00,  18.50] (span 18.50) | Y[  0.00,  12.00] (span 12.00) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(6.0) Xspan=16.5mm
+    Delta span: X +4.5 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                      | Compared                      | Delta
+    Island 1 -&gt; 1  | X[0.00, 14.00] Y[0.00, 12.00] | X[0.00, 18.50] Y[0.00, 12.00] | X[+0.00, +4.50] Y[+0.00, +0.00]
+    Hole 1 -&gt; 1    | X[2.00, 12.00] Y[2.00, 10.00] | X[2.00, 12.00] Y[2.00, 10.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>X-axis wall probes from both STLs (excerpt)</span></div><pre tabindex="0"><code>File: source.stl | watertight=True | faces=48
+  Wall thickness along X at Y=6, Z=5 mm: 2 mm [0, 2]
+  Wall thickness along X at Y=3, Z=7 mm: 2 mm [0, 2], 2 mm [12, 14]
+File: thickened.stl | watertight=True | faces=140
+  Wall thickness along X at Y=6, Z=5 mm: 2 mm [0, 2]
+  Wall thickness along X at Y=3, Z=7 mm: 2 mm [0, 2], 6.5 mm [12, 18.5]</code></pre></div>
+<p>Each bracketed interval from a wall probe marks material along X at the given Y and Z.</p>
 <ul>
-<li>The thickener should print <code>watertight=True</code>, <code>bodies=1</code>, and <code>delta=+522.0 mm³</code>. The comparison should show X max increasing from 14 to 18.5 mm.</li>
-<li>The comparison shows one island at both heights. At Z = 7, the cavity stays a closed hole in the cross-section with X bounds of 2–12 mm and Y bounds of 2–10 mm. At Z = 5, the right-wall opening connects the cavity to the outside, so the audit reports zero closed holes in that cross-section.</li>
-<li>The X-axis probe at Y = 6, Z = 5 crosses the opening. Both STLs show only the opposite wall from X = 0 to 2 mm.</li>
-<li>The probe at Y = 3, Z = 7 crosses solid wall. The right-hand material span grows from X = 12–14 mm to X = 12–18.5 mm. The continuous span confirms the added wall is solid along that line.</li>
+<li><strong>Wall growth.</strong> Only the X maximum moves, from 14 to 18.5 mm. The mesh reports one watertight body. The 4.5 mm extension adds <code>4.5 × (12 × 10 − 2 × 2) = 522 mm³</code>, accounting for the 2 × 2 mm opening in the wall.</li>
+<li><strong>Solid wall at the probe.</strong> At Y = 3, Z = 7, the right wall grows from <code>[12, 14]</code> to one continuous <code>[12, 18.5]</code> interval. That is 6.5 mm of material along the probe with no gap between the original wall and the extension.</li>
+<li><strong>Clear through-opening at the probe.</strong> At Y = 6, Z = 5, both meshes report only the opposite wall at <code>[0, 2]</code>. There is no material along this line through the right wall. At Z = 5 the opening connects the cavity to the outside, so <code>holes=0</code> in both cross-sections. At Z = 7 the slice is above the opening and shows the cavity as one enclosed hole with unchanged XY bounds.</li>
 </ul>
+<p>The probes sample two lines. The offline tests check the full expected wall extension for missing material and the full opening for unwanted material. <a href="#mesh-wall-thicken-tests">Run the tests</a>.</p>
 <h3 id="mesh-wall-thicken-tests">Run the wall thickening tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline synthetic enclosure tests</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p test_mesh_wall_thicken.py)</code></pre></div>
