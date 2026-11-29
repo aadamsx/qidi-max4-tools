@@ -11,9 +11,12 @@ from mesh_audit import probe_mesh, summarize_mesh
 from mesh_ops import (
     angled_plane_cut,
     chamfer_outside_edge,
+    clean_slivers,
     export_and_validate,
     fill_box,
     flush_trim_axis,
+    format_body_report,
+    inspect_bodies,
     make_box,
     radial_thicken,
     relocate_feature,
@@ -276,13 +279,100 @@ class MeshOpsTests(unittest.TestCase):
                     flush_trim_axis(self.block, axis, keep, clip)
 
     def test_flush_trim_axis_rejects_empty_and_disconnected_results(self):
-        for bounds in (
-            ((0, 0, 0), (10, 6, 4)),
-            ((3, 0, 0), (7, 6, 4)),
-        ):
-            with self.subTest(clip=bounds):
-                with self.assertRaises(ValueError):
-                    flush_trim_axis(self.block, "x", (11, 12), bounds)
+        with self.assertRaises(ValueError):
+            flush_trim_axis(self.block, "x", (11, 12), ((0, 0, 0), (10, 6, 4)))
+        with self.assertRaisesRegex(ValueError, "Connected bodies: 2"):
+            flush_trim_axis(self.block, "x", (11, 12), ((3, 0, 0), (7, 6, 4)))
+
+    def test_inspect_bodies_reports_signed_volumes_in_absolute_volume_order(self):
+        reversed_box = self.block.copy()
+        reversed_box.apply_translation([18.1234, 0, 0])
+        reversed_box.invert()
+        smaller_box = make_box([0, 0, 0], [2, 2, 2])
+        mesh = trimesh.util.concatenate([smaller_box, reversed_box])
+
+        bodies = inspect_bodies(mesh)
+
+        self.assertEqual([body["index"] for body in bodies], [1, 2])
+        self.assertAlmostEqual(bodies[0]["volume_mm3"], -240)
+        self.assertEqual(bodies[0]["bounds_mm"], [[18.123, 0, 0], [28.123, 6, 4]])
+        self.assertEqual(bodies[1]["volume_mm3"], 8)
+        self.assertEqual(bodies[1]["bounds_mm"], [[0, 0, 0], [2, 2, 2]])
+        self.assertTrue(all(body["watertight"] for body in bodies))
+
+    def test_inspect_bodies_keeps_open_components_unrepaired(self):
+        opened = self.block.copy()
+        opened.update_faces(np.arange(len(opened.faces)) != 0)
+
+        bodies = inspect_bodies(opened)
+
+        self.assertEqual(len(bodies), 1)
+        self.assertFalse(bodies[0]["watertight"])
+
+    def test_format_body_report_limits_entries_and_keeps_signed_volumes(self):
+        reversed_box = self.block.copy()
+        reversed_box.invert()
+        smaller_box = make_box([15, 0, 0], [17, 2, 2])
+        mesh = trimesh.util.concatenate([smaller_box, reversed_box])
+
+        report = format_body_report(mesh)
+        limited = format_body_report(mesh, limit=1)
+
+        self.assertIn("Connected bodies: 2", report)
+        self.assertIn("-240", report)
+        self.assertIn("17.0", report)
+        self.assertIn("Connected bodies: 2", limited)
+        self.assertIn("-240", limited)
+        self.assertNotIn("17.0", limited)
+
+    def test_clean_slivers_removes_dust_and_preserves_source(self):
+        box = make_box([0, 0, 0], [10, 10, 10])
+        dust = make_box([20, 0, 0], [20.05, 0.05, 0.05])
+        mesh = trimesh.util.concatenate([dust, box])
+        original_vertices = mesh.vertices.copy()
+        original_faces = mesh.faces.copy()
+
+        cleaned = clean_slivers(mesh)
+
+        self.assert_solid(cleaned, 1000)
+        np.testing.assert_array_equal(cleaned.bounds, box.bounds)
+        np.testing.assert_array_equal(mesh.vertices, original_vertices)
+        np.testing.assert_array_equal(mesh.faces, original_faces)
+        self.assertEqual(mesh.body_count, 2)
+
+    def test_clean_slivers_requires_discarded_volume_to_be_strictly_below_limit(self):
+        fragment = make_box([20, 0, 0], [20.125, 0.125, 0.125])
+        mesh = trimesh.util.concatenate([self.block, fragment])
+
+        with self.assertRaisesRegex(ValueError, "Connected bodies: 2"):
+            clean_slivers(mesh, max_sliver_volume_mm3=0.125 ** 3)
+        self.assert_solid(clean_slivers(mesh, max_sliver_volume_mm3=0.002), 240)
+
+    def test_clean_slivers_refuses_multiple_or_no_remaining_bodies(self):
+        first = make_box([0, 0, 0], [10, 10, 10])
+        second = make_box([20, 0, 0], [30, 10, 10])
+        mesh = trimesh.util.concatenate([first, second])
+        for max_volume in (1e-3, 1001):
+            with self.subTest(max_volume=max_volume):
+                with self.assertRaisesRegex(ValueError, "Connected bodies: 2"):
+                    clean_slivers(mesh, max_sliver_volume_mm3=max_volume)
+
+    def test_clean_slivers_checks_remaining_solid_and_keeps_single_body(self):
+        self.assert_solid(clean_slivers(self.block, max_sliver_volume_mm3=1000), 240)
+        opened = self.block.copy()
+        opened.update_faces(np.arange(len(opened.faces)) != 0)
+
+        with self.assertRaisesRegex(ValueError, "watertight"):
+            clean_slivers(opened)
+
+    def test_edit_errors_include_body_reports(self):
+        second = make_box([20, 0, 0], [30, 6, 4])
+        disconnected = trimesh.util.concatenate([self.block, second])
+        far_clip = make_box([0, 20, 0], [30, 21, 4])
+        with self.assertRaisesRegex(ValueError, "Connected bodies: 2"):
+            radial_thicken(disconnected, 1, far_clip)
+        with self.assertRaisesRegex(ValueError, "Connected bodies: 2"):
+            chamfer_outside_edge(disconnected, "x", ("min", "max"), 1)
 
     def test_export_validates_stl_and_reports_section_deltas(self):
         with TemporaryDirectory() as folder:
@@ -308,7 +398,7 @@ class MeshOpsTests(unittest.TestCase):
             disconnected = trimesh.util.concatenate(
                 [self.block, make_box([14, 0, 0], [15, 1, 1])]
             )
-            with self.assertRaisesRegex(ValueError, "single connected body"):
+            with self.assertRaisesRegex(ValueError, r"(?s)single connected body.*Connected bodies: 2"):
                 export_and_validate(disconnected, output)
             with self.assertRaisesRegex(ValueError, "heights must be finite"):
                 export_and_validate(self.block, output, z_list="nan")

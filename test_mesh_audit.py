@@ -102,6 +102,41 @@ class MeshAuditTests(unittest.TestCase):
         self.assertEqual(report["z_slices"][-1], {"z_mm": 75, "present": False})
         self.assertEqual(self.source.read_bytes(), source_bytes)
 
+    def test_cli_lists_positional_mesh_bodies_without_changing_inputs(self):
+        box = mesh_audit.trimesh.creation.box(extents=[10, 10, 10])
+        dust = mesh_audit.trimesh.creation.box(extents=[0.05, 0.05, 0.05])
+        dust.apply_translation([12, 0, 0])
+        source = self.root / "box and dust.stl"
+        comparison = self.root / "clean box.stl"
+        mesh_audit.trimesh.util.concatenate([box, dust]).export(source)
+        box.export(comparison)
+        source_bytes = source.read_bytes()
+        comparison_bytes = comparison.read_bytes()
+
+        result = subprocess.run(
+            [
+                sys.executable, "-B", str(Path(mesh_audit.__file__).resolve()),
+                str(source), "--compare", str(comparison), "--z-list", "0", "--bodies",
+            ],
+            cwd=self.root, capture_output=True, text=True, timeout=30,
+        )
+
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        summary = result.stdout.split(f"Compared file: {comparison.name}")[0]
+        self.assertEqual(result.stdout.count("Connected bodies:"), 1)
+        self.assertIn("Connected bodies: 2", summary)
+        volumes = [
+            float(line.split("volume=", 1)[1].split()[0])
+            for line in summary.splitlines() if "volume=" in line
+        ]
+        self.assertEqual(len(volumes), 2)
+        self.assertEqual(volumes[0], 1000)
+        self.assertAlmostEqual(volumes[1], 0.05 ** 3)
+        self.assertIn(f"Compared file: {comparison.name}", result.stdout)
+        self.assertIn("Delta [dx, dy, dz]", result.stdout)
+        self.assertEqual(source.read_bytes(), source_bytes)
+        self.assertEqual(comparison.read_bytes(), comparison_bytes)
+
     def test_compare_reports_bounds_and_pairs_slices_in_requested_order(self):
         left = mesh_audit.trimesh.creation.box(extents=[6, 5, 25])
         left.apply_translation([1, 3.5, 22.5])

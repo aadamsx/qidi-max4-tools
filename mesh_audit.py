@@ -645,7 +645,8 @@ def main() -> None:
             "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --z-list 2,5,8\n"
             "  ./modeling-venv/bin/python -B mesh_audit.py before.stl --compare after.stl \\\n"
             "    --z-list 5,7 --json-out comparison.json\n"
-            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --wall-thickness x 6 5"
+            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --wall-thickness x 6 5\n"
+            "  ./modeling-venv/bin/python -B mesh_audit.py demo.stl --bodies"
         ),
     )
     parser.add_argument(
@@ -672,6 +673,10 @@ def main() -> None:
         "--step", nargs=6, action="append", default=[], metavar=("AXIS", "SIDE", "U1", "V1", "U2", "V2"),
         help="Measure the signed change in the min or max surface along AXIS from probe 1 to 2. "
              "Repeatable. U and V are the other two axes in XYZ order (mm).",
+    )
+    parser.add_argument(
+        "--bodies", action="store_true",
+        help="Print connected bodies in the input mesh (the baseline for --compare).",
     )
     parser.add_argument("--json-out", help="Write the full JSON report to a new file")
     args = parser.parse_args()
@@ -709,6 +714,11 @@ def main() -> None:
         report["steps"] = [measure_step(mesh, axis, side, point_pair) for axis, side, point_pair in steps]
 
     print(f"File: {src.name} | watertight={report['watertight']} | faces={report['faces']}")
+    if args.bodies:
+        # mesh_ops reuses the audit functions when exporting comparisons.
+        from mesh_ops import format_body_report
+
+        print(format_body_report(mesh))
     if "compare" in report:
         print_comparison(report, report["compare"])
     else:

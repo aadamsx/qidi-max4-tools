@@ -37,6 +37,59 @@ def _solid_after_edit(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
     return mesh
 
 
+def inspect_bodies(mesh: trimesh.Trimesh) -> list[dict]:
+    """Describe connected face components in order of decreasing absolute volume."""
+    bodies = mesh.split(only_watertight=False, repair=False)
+    ordered = sorted(bodies, key=lambda body: abs(body.volume), reverse=True)
+    return [
+        {
+            "index": index,
+            "volume_mm3": float(body.volume),
+            "watertight": bool(body.is_watertight),
+            "bounds_mm": np.round(body.bounds, decimals=3).tolist(),
+        }
+        for index, body in enumerate(ordered, start=1)
+    ]
+
+
+def format_body_report(mesh: trimesh.Trimesh, limit: int = 8) -> str:
+    """Format the body count and up to limit ranked components."""
+    if isinstance(limit, bool) or not isinstance(limit, (int, np.integer)) or limit < 0:
+        raise ValueError("Body report limit must be a nonnegative integer.")
+    bodies = inspect_bodies(mesh)
+    lines = [f"Connected bodies: {len(bodies)}"]
+    for body in bodies[:limit]:
+        lines.append(
+            f"  #{body['index']} | volume={body['volume_mm3']:.6g} mm³ | "
+            f"watertight={body['watertight']} | bounds_mm={body['bounds_mm']}"
+        )
+    if len(bodies) > limit:
+        lines.append(f"  ... {len(bodies) - limit} more")
+    return "\n".join(lines)
+
+
+def clean_slivers(mesh: trimesh.Trimesh, max_sliver_volume_mm3: float = 1e-3) -> trimesh.Trimesh:
+    """Remove sub-threshold components only when one validated solid remains."""
+    if not math.isfinite(max_sliver_volume_mm3) or max_sliver_volume_mm3 < 0:
+        raise ValueError("Sliver volume threshold must be finite and nonnegative.")
+    if mesh.body_count > 1:
+        bodies = mesh.split(only_watertight=False, repair=False)
+        survivors = [body for body in bodies if not (abs(body.volume) < max_sliver_volume_mm3)]
+        if len(survivors) != 1:
+            raise ValueError(
+                f"Sliver cleanup would leave {len(survivors)} bodies at threshold "
+                f"{max_sliver_volume_mm3:g} mm³. Exactly one must remain.\n{format_body_report(mesh)}"
+            )
+        result = survivors[0]
+    else:
+        result = mesh.copy()
+
+    try:
+        return _solid_after_edit(result)
+    except ValueError as error:
+        raise ValueError(f"{error}\n{format_body_report(mesh)}") from error
+
+
 def make_box(min_xyz: Sequence[float], max_xyz: Sequence[float]) -> trimesh.Trimesh:
     """Make a closed axis-aligned box at STL precision from its two XYZ corners."""
     lower = _coordinates(min_xyz, 3, "min_xyz")
@@ -131,7 +184,10 @@ def radial_thicken(
     else:
         result = _solid_after_edit(trimesh.boolean.union([mesh, clipped], engine="manifold"))
     if result.body_count != 1:
-        raise ValueError("Radial thickening must leave one connected body. Check the clip and radial steps.")
+        raise ValueError(
+            "Radial thickening must leave one connected body. Check the clip and radial steps.\n"
+            f"{format_body_report(result)}"
+        )
     return result
 
 
@@ -202,7 +258,10 @@ def flush_trim_axis(
     else:
         result = mesh.copy()
     if result.body_count != 1:
-        raise ValueError("The trim must leave one connected body.")
+        raise ValueError(
+            "The trim must leave one connected body.\n"
+            f"{format_body_report(result)}"
+        )
     return result
 
 
@@ -300,7 +359,10 @@ def chamfer_outside_edge(
     _require_volume(cutter, "Chamfer cutter")
     result = _solid_after_edit(trimesh.boolean.difference([mesh, cutter], engine="manifold"))
     if result.body_count != 1:
-        raise ValueError("Chamfer must leave one connected body.")
+        raise ValueError(
+            "Chamfer must leave one connected body.\n"
+            f"{format_body_report(result)}"
+        )
     return result
 
 
@@ -398,12 +460,18 @@ def export_and_validate(
     if target.suffix.lower() != ".stl":
         raise ValueError("Output must be an .stl path.")
     if mesh.body_count != 1:
-        raise ValueError("Output mesh must be a single connected body.")
+        raise ValueError(
+            "Output mesh must be a single connected body.\n"
+            f"{format_body_report(mesh)}"
+        )
 
     data = trimesh.exchange.stl.export_stl(mesh)
     exported = read_solid(data, "Exported STL")
     if exported.body_count != 1:
-        raise ValueError("Exported STL must be a single connected body.")
+        raise ValueError(
+            "Exported STL must be a single connected body.\n"
+            f"{format_body_report(exported)}"
+        )
     baseline_path, baseline = (None, None) if baseline_stl is None else load_mesh(str(baseline_stl))
     if baseline is not None:
         _require_volume(baseline, "Baseline mesh")
@@ -457,6 +525,10 @@ def main() -> None:
   chamfer_outside_edge(mesh, edge_axis, sides, size_mm)
                                                   Trim one straight exterior edge at 45°.
                                                   Choose min/max on the other axes in XYZ order.
+  inspect_bodies(mesh)                            Report volume-ranked components and bounds.
+  format_body_report(mesh, limit=8)               Format a compact report with one-based indices.
+  clean_slivers(mesh, max_sliver_volume_mm3=1e-3)
+                                                  Drop smaller components only if one solid remains.
   export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)
                                                   Validate a fresh STL and return a report.
 
