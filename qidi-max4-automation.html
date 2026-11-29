@@ -1672,6 +1672,54 @@ Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
     Delta span: X +0 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
     XY bounds (mm) | Baseline                     | Compared                     | Delta
     Island 1 -&gt; 1  | X[0.00, 10.00] Y[0.00, 6.00] | X[0.00, 10.00] Y[0.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
+<h3 id="mesh-ops-trim-chamfer-demo">Trim and chamfer one enclosure</h3>
+<p>Start with a 12 × 8 × 6 mm open-top enclosure. Trim the two X ends to keep X = 1–11 mm. Then cut a 1 mm chamfer along the exterior edge at minimum Y and maximum Z. The demo saves all three STLs in a fresh temporary directory and compares each edit with its preceding STL.</p>
+<div class="snippet"><div class="snippet-bar"><span>Build, trim, chamfer, and compare the enclosure</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
+  set -e
+  cd "$HOME/Documents/QIDI Max4/tools"
+  demo=$(mktemp -d /tmp/qidi-trim-chamfer.XXXXXXXX)
+  python=./modeling-venv/bin/python
+  "$python" -B - "$demo" &lt;&lt;'PY_CHAIN'
+from pathlib import Path
+import sys
+
+import trimesh
+
+from mesh_ops import chamfer_outside_edge, export_and_validate, flush_trim_axis, make_box
+
+out = Path(sys.argv[1])
+bounds = ((0, 0, 0), (12, 8, 6))
+outer = make_box(*bounds)
+cavity = make_box((2, 2, 1), (10, 6, 7))
+original = trimesh.boolean.difference([outer, cavity], engine="manifold")
+trimmed = flush_trim_axis(original, "x", (1, 11), bounds)
+chamfered = chamfer_outside_edge(trimmed, "x", ("min", "max"), 1)
+
+for name, mesh in (("original", original), ("trimmed", trimmed), ("chamfered", chamfered)):
+    report = export_and_validate(mesh, out / f"{name}.stl")
+    print(f"{name}: {report['volume_mm3']:g} mm³ | "
+          f"watertight={report['watertight']} | bodies={report['body_count']}")
+PY_CHAIN
+  "$python" -B mesh_audit.py "$demo/original.stl" \
+    --compare "$demo/trimmed.stl" --z-list 4,5.5
+  "$python" -B mesh_audit.py "$demo/trimmed.stl" \
+    --compare "$demo/chamfered.stl" --z-list 4,5.5
+  printf 'Demo STLs saved in %s\n' "$demo"
+)</code></pre></div>
+<ul>
+<li><strong>Original to trimmed.</strong> At Z = 4 and 5.5 mm, the outside X bounds narrow from 0–12 mm to 1–11 mm. The X span decreases by 2 mm and the Y span stays at 8 mm.</li>
+<li><strong>Trimmed to chamfered.</strong> At Z = 5.5 mm, the exterior Y min moves inward from 0 to 0.5 mm. At Z = 4 mm, below the bevel, the exterior bounds stay the same.</li>
+<li><strong>Cavity.</strong> In both comparisons, the <code>Hole 1 -&gt; 1</code> row at each sampled height shows X = 2–10 mm, Y = 2–6 mm, and zero endpoint deltas.</li>
+</ul>
+<div class="snippet"><div class="snippet-bar"><span>Measured STL volumes and validation</span></div><pre tabindex="0"><code>original: 416 mm³ | watertight=True | bodies=1
+trimmed: 320 mm³ | watertight=True | bodies=1
+chamfered: 315 mm³ | watertight=True | bodies=1</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Original to trimmed at Z = 5.5 mm (excerpt)</span></div><pre tabindex="0"><code>  Z=  5.50 mm
+    Delta span: X -2 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Trimmed to chamfered at Z = 5.5 mm (excerpt)</span></div><pre tabindex="0"><code>  Z=  5.50 mm
+    Delta span: X +0 mm, Y -0.5 mm | closed loops +0 | islands +0 | holes +0
+    Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>
