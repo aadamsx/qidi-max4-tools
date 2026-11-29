@@ -104,6 +104,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#mesh-audit-measurements">Measure wall thickness and steps</a></li>
 <li><a href="#mesh-hole-fill">Scan hole bands and export candidate plugs</a></li>
 <li><a href="#mesh-reinforce">Reinforce an STL mesh</a></li>
+<li><a href="#mesh-reinforce-keepouts">Preserve clearances with keep-outs</a></li>
 <li><a href="#mesh-tools-iterm">Run the mesh tools in iTerm</a></li>
 <li><a href="#local-workflow">Local workflow</a></li>
 <li><a href="#support-tiers-and-audit">Support tiers and audit</a></li>
@@ -328,7 +329,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>auto_slice.py</code></td><td>Main local runner. Loads the job TOML, slices one plate with auto-arrange off, and tries the support tiers until one passes. Separate printer actions are available in the installed runner.</td></tr>
 <tr><td><a href="#mesh-audit"><code>mesh_audit.py</code></a></td><td>Inspect STL bounds, topology, and cross-sections. <a href="#mesh-audit-compare">Compare two meshes</a> or <a href="#mesh-audit-measurements">measure wall thickness and steps</a>.</td></tr>
 <tr><td><a href="#mesh-hole-fill"><code>mesh_hole_fill.py</code></a></td><td>Track cross-section holes across Z samples and export candidate box plugs and a starter reinforcement recipe.</td></tr>
-<tr><td><a href="#mesh-reinforce"><code>mesh_reinforce.py</code></a></td><td>Merge explicit STL additions within named TOML boxes and record the result in JSON.</td></tr>
+<tr><td><a href="#mesh-reinforce"><code>mesh_reinforce.py</code></a></td><td>Merge STL additions within named TOML boxes, honor optional keep-outs, and record the result in JSON.</td></tr>
 <tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
 <tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
 <tr><td><code>print_max4.py</code></td><td>Legacy job runner, the shared Orca and Moonraker helpers, and the status, pause, resume, and cancel controls. Use <code>--slice-only</code> for a local run.</td></tr>
@@ -431,7 +432,7 @@ qidi tune --help</code></pre></div>
 <h4 id="example-mesh-hole-fill"><code>mesh_hole_fill.py</code></h4>
 <p>Use to find which Z samples contain the same enclosed cross-section hole or prepare a candidate box plug for review. Follow the <a href="#mesh-hole-fill">synthetic frame example</a>.</p>
 <h4 id="example-mesh-reinforce"><code>mesh_reinforce.py</code></h4>
-<p>Use to apply pre-modeled STL additions within named boxes and save the result with a JSON report. See the <a href="#mesh-reinforce">reinforcement recipe and command</a>.</p>
+<p>Use to apply pre-modeled STL additions within named boxes and save the result with a JSON report. See the <a href="#mesh-reinforce">reinforcement recipe and command</a> and the <a href="#mesh-reinforce-keepouts">keep-out example</a>.</p>
 <h4 id="example-audit-gcode"><code>audit_gcode.py</code></h4>
 <p>Use to get a JSON report from a specific saved tier for comparison or troubleshooting. Give it the directory containing both Orca CLI logs and <code>sliced/plate_1.gcode</code>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the full-slice metrics</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/audit_gcode.py" \
@@ -492,7 +493,7 @@ qidi tune --help</code></pre></div>
 <tr><td><code>print_max4.py status | pause | resume | cancel --filename FILE</code></td><td>Use one of the legacy printer controls. Cancellation compares the exact filename before sending the request.</td></tr>
 <tr><td><code>mesh_audit.py STL [--compare PATH] [--z-list LIST] [--z-min MM] [--z-max MM] [--z-step MM] [--y-band MM] [--wall-thickness AXIS U V] [--step AXIS SIDE U1 V1 U2 V2] [--json-out PATH]</code></td><td>Inspect a local mesh or compare two meshes with NumPy and Trimesh. See the <a href="#mesh-audit-reference">argument and report reference</a>.</td></tr>
 <tr><td><code>mesh_hole_fill.py MESH [--z-list LIST | --z-min MM --z-max MM --z-step MM] [--hole N] [--emit-dir DIR]</code></td><td>Scan for recurring holes. Supply a new output directory to export candidates. See the <a href="#mesh-hole-fill-options">scan and export options</a>.</td></tr>
-<tr><td><code>mesh_reinforce.py RECIPE.toml</code></td><td>Apply ordered STL unions within the recipe’s <a href="#mesh-reinforce">named bounds</a>.</td></tr>
+<tr><td><code>mesh_reinforce.py RECIPE.toml</code></td><td>Apply ordered STL unions within the recipe’s <a href="#mesh-reinforce">named bounds</a>. Optional <a href="#mesh-reinforce-keepouts">keep-outs</a> clip the additions before union.</td></tr>
 <tr><td><code>audit_gcode.py RUN_DIR</code></td><td>Read <code>sliced/plate_1.gcode</code> and both Orca CLI logs. Print JSON metrics across all layers. Exit status <code>2</code> means the audit was unavailable.</td></tr>
 <tr><td><code>audit_tree_support.py RUN_DIR --part LABEL --z MM [MM ...]</code></td><td>Check direct backing at the specified layer heights in millimeters. Use the STL basename or exact Orca object label. Exit codes are <code>0</code> for clear, <code>1</code> for findings, and <code>2</code> for unknown.</td></tr>
 <tr><td><code>slice_max4.py MODEL --output-dir DIR --bed-type TYPE [--filament PRESET]</code></td><td>Arrange and slice an STL, STEP, or 3MF locally with the stock 0.4 mm machine and standard process. The filament defaults to <code>Generic PLA @Qidi X-Max 4 0.4 nozzle</code>. This helper needs the unpacked <code>Resources/profiles/Qidi.json</code> bundle.</td></tr>
@@ -1305,6 +1306,34 @@ print(f"XYZ size: {before_xyz} mm → {after_xyz} mm")
 for original, revised in zip(before["z_slices"], after["z_slices"], strict=True):
     print(f"Z={original['z_mm']:g} mm, X × Y: {section_span(original)} → {section_span(revised)}")
 PYTHON</code></pre></div>
+<h3 id="mesh-reinforce-keepouts">Preserve clearances with keep-outs</h3>
+<p>Add optional <code>[[keepouts]]</code> entries to a reinforcement recipe. Manifold3D cuts these volumes from each addition before merging it into the source. A keep-out can touch the source at a shared face. An intersection with positive volume causes the recipe to fail. This preserves the source geometry and keeps the declared clearance available after all additions.</p>
+<p>Give each keep-out a unique <code>name</code>. For a box, set <code>min_xyz</code> and <code>max_xyz</code> in model-space millimeters. Optional <code>margin_mm</code> defaults to zero and expands the box by that amount on every face. The final box is checked at binary STL precision. For a modeled keep-out, supply a single watertight solid using <code>stl</code> in place of the box fields. Relative STL paths resolve from the recipe folder.</p>
+<p>This recipe illustrates a pre-modeled wedge below the ledge of a synthetic display stand. The box keep-out preserves the rectangular clearance through the stand.</p>
+<div class="snippet"><div class="snippet-bar"><span>Synthetic display stand keep-out recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>source = "display-stand.stl"
+output = "reinforced-stand.stl"
+report = "reinforcement.json"
+
+[[regions]]
+name = "ledge-wedge"
+min_xyz = [-0.01, 0.99, 1.99]
+max_xyz = [13.01, 13.01, 8.01]
+addition = "wedge.stl"
+
+[[keepouts]]
+name = "stand-clearance"
+min_xyz = [5.01, 5.01, -0.99]
+max_xyz = [8.99, 8.99, 9.99]
+margin_mm = 0.01</code></pre></div>
+<p>To use a modeled clearance solid, replace the box entry with this entry. Export the clearance STL in the same model coordinate frame as the source.</p>
+<div class="snippet"><div class="snippet-bar"><span>STL keep-out entry</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>[[keepouts]]
+name = "stand-clearance"
+stl = "clearance.stl"</code></pre></div>
+<p>Use fresh paths for the output STL and JSON report. Each clipped addition must retain one watertight body and overlap the current mesh with positive volume. The exported result must also be one watertight body. With keep-outs, the JSON report records the keep-out geometry and the volume removed from each addition as <code>trimmed_volume_mm3</code>.</p>
+<p>In the synthetic stand, trimming removes 51.69 mm³ from the wedge. The union adds 228.31 mm³ to the stand and preserves its outer XYZ dimensions. The focused test creates temporary STLs and runs <code>mesh_audit.py --compare</code> on both keep-out variants. At Z = 2.5 and 7.5 mm, the opening retains X from 5 to 9 mm and Y from 5 to 9 mm. At Z = 4 mm, the hole count goes from zero to one as the wedge encloses the clearance below the ledge.</p>
+<div class="snippet"><div class="snippet-bar"><span>Test the synthetic stand with box and STL keep-outs</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python -B -m unittest -v \
+    test_mesh_reinforce.MeshReinforceTests.test_keepouts_trim_display_stand_wedge_and_preserve_clearance)</code></pre></div>
 <h3 id="mesh-reinforce-tests">Run the reinforcement tests</h3>
 <p>The tests generate synthetic STLs in a temporary directory and exercise the recipe, geometry checks, and output files. <a href="https://github.com/aadamsx/qidi-max4-tools/blob/main/test_mesh_reinforce.py">Test source</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Run the offline reinforcement suite</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;

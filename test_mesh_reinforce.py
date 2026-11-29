@@ -50,7 +50,7 @@ class MeshReinforceTests(unittest.TestCase):
         self.export_box(addition, lower, upper)
         return dict(name=name, min_xyz=lower, max_xyz=upper, addition=addition)
 
-    def run_recipe(self, *regions, output=None, report=None):
+    def run_recipe(self, *regions, keepouts=(), output=None, report=None):
         paths = {
             "source": self.source,
             "output": self.output if output is None else output,
@@ -60,9 +60,10 @@ class MeshReinforceTests(unittest.TestCase):
             f"{key} = {json.dumps(str(path.relative_to(self.recipe.parent)))}"
             for key, path in paths.items()
         ]
-        for region in regions:
-            lines.extend(["", "[[regions]]"])
-            lines.extend(f"{key} = {json.dumps(value)}" for key, value in region.items())
+        for table, entries in (("regions", regions), ("keepouts", keepouts)):
+            for entry in entries:
+                lines.extend(["", f"[[{table}]]"])
+                lines.extend(f"{key} = {json.dumps(value)}" for key, value in entry.items())
         self.recipe.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         script = Path(__file__).with_name("mesh_reinforce.py").resolve()
@@ -113,6 +114,7 @@ class MeshReinforceTests(unittest.TestCase):
         self.assertTrue(audit["output"]["watertight"])
         self.assertTrue(audit["output"]["winding_consistent"])
         self.assertEqual([region["name"] for region in audit["regions"]], ["side_pad", "end_pad"])
+        self.assertNotIn("keepouts", audit)
         for record, config, feature, overlap, added in zip(
             audit["regions"], (self.first, self.second), features, (32, 4), (32, 8),
         ):
@@ -121,6 +123,7 @@ class MeshReinforceTests(unittest.TestCase):
             self.assertEqual(record["max_xyz"], config["max_xyz"])
             self.assertAlmostEqual(record["overlap_mm3"], overlap)
             self.assertAlmostEqual(record["added_volume_mm3"], added)
+            self.assertNotIn("trimmed_volume_mm3", record)
 
     def test_same_inputs_and_regions_produce_the_same_stl_bytes(self):
         repeated_output = self.output.with_name("repeated.stl")
@@ -185,6 +188,131 @@ class MeshReinforceTests(unittest.TestCase):
         self.assertFalse(audit["z_slices"][1]["present"])
         self.assertEqual(at_slope["island_bounds_mm"], [{"x_min": 14, "x_max": 17.6, "y_min": 4, "y_max": 10}])
         self.assertEqual(slope_delta["feature_matches"]["islands"]["added"], [1])
+
+    def test_keepouts_trim_display_stand_wedge_and_preserve_clearance(self):
+        platform = trimesh.creation.box(bounds=[[0, 0, 0], [24, 14, 3]])
+        upright = trimesh.creation.box(bounds=[[12, 0, 2], [17, 14, 9]])
+        ledge = trimesh.creation.box(bounds=[[4, 0, 7], [17, 14, 9]])
+        opening = trimesh.creation.box(bounds=[[5, 5, -1], [9, 9, 10]])
+        base = trimesh.boolean.union([platform, upright, ledge], engine="manifold")
+        self.source = self.recipe.parent / "parts/display stand.stl"
+        trimesh.boolean.difference([base, opening], engine="manifold").export(self.source)
+        self.source_bytes = self.source.read_bytes()
+
+        wedge = trimesh.creation.extrude_triangulation(
+            [[0, 2], [13, 2], [13, 8]], [[0, 1, 2]], height=12,
+        )
+        wedge.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [1, 0, 0]))
+        wedge.apply_translation([0, 13, 0])
+        feature = dict(
+            name="display_stand_wedge",
+            addition="parts/stand wedge.stl",
+            min_xyz=[-0.01, 0.99, 1.99],
+            max_xyz=[13.01, 13.01, 8.01],
+        )
+        wedge_path = self.recipe.parent / feature["addition"]
+        wedge.export(wedge_path)
+        wedge_bytes = wedge_path.read_bytes()
+        opening_path = self.recipe.parent / "parts/clearance solid.stl"
+        opening.export(opening_path)
+        opening_bytes = opening_path.read_bytes()
+        keepouts = {
+            "box": dict(name="opening", min_xyz=[5.01, 5.01, -0.99], max_xyz=[8.99, 8.99, 9.99], margin_mm=0.01),
+            "stl": dict(name="opening", stl="parts/clearance solid.stl"),
+        }
+
+        for kind, keepout in keepouts.items():
+            with self.subTest(kind=kind):
+                output = self.output.with_name(f"stand-{kind}.stl")
+                report_path = self.report.with_name(f"stand-{kind}.json")
+                result = self.run_recipe(feature, keepouts=[keepout], output=output, report=report_path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                reinforced = trimesh.load_mesh(output)
+                self.assertTrue(reinforced.is_volume)
+                self.assertEqual(reinforced.body_count, 1)
+                self.assertEqual(reinforced.bounds.tolist(), [[0, 0, 0], [24, 14, 9]])
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                record, = report["keepouts"]
+                self.assertEqual((record["name"], record["type"]), ("opening", kind))
+                self.assertEqual(record["bounds_mm"], [[5, 5, -1], [9, 9, 10]])
+                if kind == "stl":
+                    self.assert_record_matches_file(record, opening_path)
+                else:
+                    self.assertEqual(record["margin_mm"], 0.01)
+                self.assertAlmostEqual(report["regions"][0]["trimmed_volume_mm3"], 672 / 13, places=4)
+                self.assertAlmostEqual(report["regions"][0]["added_volume_mm3"], 2968 / 13, places=4)
+                self.assert_stand_clearance(output, kind)
+
+        self.assertEqual(self.source.read_bytes(), self.source_bytes)
+        self.assertEqual(wedge_path.read_bytes(), wedge_bytes)
+        self.assertEqual(opening_path.read_bytes(), opening_bytes)
+
+    def assert_stand_clearance(self, output, kind):
+        audit_path = self.root / f"stand comparison-{kind}.json"
+        script = Path(__file__).with_name("mesh_audit.py").resolve()
+        comparison = subprocess.run(
+            [sys.executable, "-B", str(script), str(self.source), "--compare", str(output),
+             "--z-list", "2.5,4,7.5", "--json-out", str(audit_path)],
+            cwd=self.root, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(comparison.returncode, 0, comparison.stderr)
+        audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        self.assertTrue(audit["compare"]["watertight"])
+        opening = [{"x_min": 5, "x_max": 9, "y_min": 5, "y_max": 9}]
+        self.assertEqual([cut["hole_bounds_mm"] for cut in audit["z_slices"]], [opening, [], opening])
+        self.assertEqual([cut["hole_bounds_mm"] for cut in audit["compare"]["z_slices"]], [opening] * 3)
+        deltas = audit["compare"]["z_slice_deltas"]
+        self.assertEqual([cut["islands_delta"] for cut in deltas], [0, 0, 0])
+        self.assertEqual([cut["holes_delta"] for cut in deltas], [0, 1, 0])
+        self.assertAlmostEqual(deltas[1]["x_span_delta_mm"], 7.67)
+
+    def test_keepout_intersecting_source_is_rejected(self):
+        conflict = dict(name="source_conflict", min_xyz=[9, 2, 2], max_xyz=[11, 4, 4])
+        result = self.run_recipe(self.first, keepouts=[conflict])
+
+        self.assert_rejected(result, r"keep.?out.*source|source.*keep.?out")
+        self.assert_new_outputs_absent()
+
+    def test_keepout_splitting_addition_is_rejected(self):
+        split = dict(name="split_addition", min_xyz=[10.25, 1, 1], max_xyz=[10.75, 7, 7])
+        result = self.run_recipe(self.first, keepouts=[split])
+
+        self.assert_rejected(result, r"connected|disconnected|single.*solid|multiple.*bod")
+        self.assert_new_outputs_absent()
+
+    def test_box_keepout_margin_must_survive_float32_rounding(self):
+        clearance = dict(name="too_small", min_xyz=[10.5, 3, 3], max_xyz=[11.5, 4, 4], margin_mm=1e-10)
+        result = self.run_recipe(self.first, keepouts=[clearance])
+
+        self.assert_rejected(result, r"margin.*float32")
+        self.assert_new_outputs_absent()
+
+    def test_stl_keepout_must_be_a_single_connected_solid(self):
+        path = self.recipe.parent / "parts/disconnected keepout.stl"
+        trimesh.util.concatenate([
+            trimesh.creation.box(bounds=[[10.5, 2, 2], [11, 3, 3]]),
+            trimesh.creation.box(bounds=[[10.5, 4, 4], [11, 5, 5]]),
+        ]).export(path)
+        before = path.read_bytes()
+
+        result = self.run_recipe(self.first, keepouts=[dict(name="disconnected", stl="parts/disconnected keepout.stl")])
+
+        self.assert_rejected(result, r"keep.?out.*single connected solid")
+        self.assert_new_outputs_absent()
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_keepouts_trim_every_ordered_addition(self):
+        clearance = dict(name="window", min_xyz=[10.5, 3, 3], max_xyz=[13, 4, 4])
+        result = self.run_recipe(self.first, self.second, keepouts=[clearance])
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        for record, removed in zip(report["regions"], (1.5, 2.0), strict=True):
+            self.assertAlmostEqual(record["trimmed_volume_mm3"], removed)
+        trimmed = trimesh.load_mesh(self.output)
+        self.assertTrue(trimmed.is_volume)
+        self.assertEqual(trimmed.body_count, 1)
+        self.assertAlmostEqual(trimmed.volume, 1037.5)
 
     def test_open_and_disconnected_additions_are_rejected(self):
         addition_path = self.recipe.parent / self.first["addition"]

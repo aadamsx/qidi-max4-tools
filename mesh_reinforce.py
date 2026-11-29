@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add explicit STL features inside named TOML regions and record the result."""
+"""Add STL features inside named TOML regions with optional keep-outs."""
 
 import argparse
 from dataclasses import dataclass
@@ -28,16 +28,25 @@ class Region:
 
 
 @dataclass(frozen=True)
+class KeepOut:
+    name: str
+    box: tuple[XYZ, XYZ] | None = None
+    stl: Path | None = None
+    margin_mm: float = 0.0
+
+
+@dataclass(frozen=True)
 class Recipe:
     source: Path
     output: Path
     report: Path
     regions: list[Region]
+    keepouts: tuple[KeepOut, ...] = ()
 
 
-def require_fields(table: dict, fields: set[str], label: str) -> None:
+def require_fields(table: dict, fields: set[str], label: str, *, optional: set[str] | None = None) -> None:
     missing = fields - table.keys()
-    unknown = table.keys() - fields
+    unknown = table.keys() - fields - (optional or set())
     if missing or unknown:
         details = []
         if missing:
@@ -68,9 +77,52 @@ def xyz(value: object, label: str) -> XYZ:
     return coordinates
 
 
+def box_bounds(table: dict, label: str) -> tuple[XYZ, XYZ]:
+    lower = xyz(table["min_xyz"], f"{label} min_xyz")
+    upper = xyz(table["max_xyz"], f"{label} max_xyz")
+    if any(low >= high for low, high in zip(lower, upper)):
+        raise ValueError(f"{label} min_xyz must be strictly below max_xyz on every axis.")
+    return lower, upper
+
+
+def unique_name(table: dict, names: set[str], label: str) -> str:
+    name = table["name"]
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"{label} must have a nonempty name.")
+    if name in names:
+        raise ValueError(f"Duplicate {label.split()[0].lower()} name: {name!r}.")
+    names.add(name)
+    return name
+
+
+def parse_keepouts(tables: object, folder: Path) -> tuple[KeepOut, ...]:
+    if not isinstance(tables, list):
+        raise ValueError("keepouts must be an array of [[keepouts]] tables.")
+    keepouts = []
+    names = set()
+    for index, table in enumerate(tables, 1):
+        label = f"Keep-out {index}"
+        if not isinstance(table, dict):
+            raise ValueError(f"{label} must be a [[keepouts]] table.")
+        if "stl" in table:
+            require_fields(table, {"name", "stl"}, label)
+            name = unique_name(table, names, label)
+            path = recipe_path(folder, table["stl"], ".stl", f"Keep-out {name!r} STL")
+            keepouts.append(KeepOut(name, stl=path))
+        else:
+            require_fields(table, {"name", "min_xyz", "max_xyz"}, label, optional={"margin_mm"})
+            name = unique_name(table, names, label)
+            bounds = box_bounds(table, f"Keep-out {name!r}")
+            margin = table.get("margin_mm", 0.0)
+            if type(margin) not in (int, float) or not math.isfinite(margin) or margin < 0:
+                raise ValueError(f"Keep-out {name!r} margin_mm must be finite and nonnegative.")
+            keepouts.append(KeepOut(name, box=bounds, margin_mm=float(margin)))
+    return tuple(keepouts)
+
+
 def parse_recipe(data: bytes, folder: Path) -> Recipe:
     config = tomllib.loads(data.decode("utf-8"))
-    require_fields(config, {"source", "output", "report", "regions"}, "Recipe")
+    require_fields(config, {"source", "output", "report", "regions"}, "Recipe", optional={"keepouts"})
     boxes = config["regions"]
     if not isinstance(boxes, list) or not boxes:
         raise ValueError("Provide at least one [[regions]] table.")
@@ -82,17 +134,9 @@ def parse_recipe(data: bytes, folder: Path) -> Recipe:
         if not isinstance(box, dict):
             raise ValueError(f"{label} must be a [[regions]] table.")
         require_fields(box, {"name", "min_xyz", "max_xyz", "addition"}, label)
-        name = box["name"]
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError(f"{label} must have a nonempty name.")
-        if name in names:
-            raise ValueError(f"Duplicate region name: {name!r}.")
-        names.add(name)
+        name = unique_name(box, names, label)
         label = f"Region {name!r}"
-        lower = xyz(box["min_xyz"], f"{label} min_xyz")
-        upper = xyz(box["max_xyz"], f"{label} max_xyz")
-        if any(low >= high for low, high in zip(lower, upper)):
-            raise ValueError(f"{label} min_xyz must be strictly below max_xyz on every axis.")
+        lower, upper = box_bounds(box, label)
         addition = recipe_path(folder, box["addition"], ".stl", f"{label} addition")
         regions.append(Region(name, lower, upper, addition))
 
@@ -101,6 +145,7 @@ def parse_recipe(data: bytes, folder: Path) -> Recipe:
         output=recipe_path(folder, config["output"], ".stl", "Output"),
         report=recipe_path(folder, config["report"], ".json", "Report"),
         regions=regions,
+        keepouts=parse_keepouts(config.get("keepouts", []), folder),
     )
 
 
@@ -129,7 +174,51 @@ def solid_record(path: Path, data: bytes, mesh: trimesh.Trimesh) -> dict:
     }
 
 
-def add_feature(base: trimesh.Trimesh, region: Region) -> tuple[trimesh.Trimesh, dict]:
+def load_keepout(keepout: KeepOut) -> tuple[trimesh.Trimesh, dict]:
+    label = f"Keep-out {keepout.name!r}"
+    if keepout.stl is not None:
+        data = keepout.stl.read_bytes()
+        mesh = read_solid(data, label)
+        if mesh.body_count != 1:
+            raise ValueError(f"{label} STL must be a single connected solid.")
+        return mesh, {"name": keepout.name, "type": "stl", **solid_record(keepout.stl, data, mesh)}
+
+    nominal = np.array(keepout.box, dtype=np.float64)
+    low, high = nominal
+    expanded = np.array([low - keepout.margin_mm, high + keepout.margin_mm])
+    if not np.isfinite(expanded).all() or np.any(np.abs(expanded) > STL_COORDINATE_LIMIT):
+        raise ValueError(f"{label} expanded bounds must be representable in binary STL.")
+    actual = expanded.astype(np.float32)
+    if np.any(actual[0] >= actual[1]):
+        raise ValueError(f"{label} box collapses at float32 STL precision.")
+    if keepout.margin_mm > 0:
+        nominal_stl = nominal.astype(np.float32)
+        if np.any(actual[0] >= nominal_stl[0]) or np.any(actual[1] <= nominal_stl[1]):
+            raise ValueError(f"{label} margin_mm is too small at float32 STL precision.")
+    mesh = trimesh.creation.box(bounds=actual.astype(np.float64))
+    if not mesh.is_volume:
+        raise ValueError(f"{label} box must enclose positive volume.")
+    return mesh, {
+        "name": keepout.name, "type": "box", "min_xyz": low.tolist(), "max_xyz": high.tolist(),
+        "margin_mm": keepout.margin_mm, "bounds_mm": mesh.bounds.tolist(),
+    }
+
+
+def check_clearance(mesh: trimesh.Trimesh, keepouts: list[tuple[trimesh.Trimesh, dict]], label: str) -> None:
+    for cutter, record in keepouts:
+        overlap = trimesh.boolean.intersection([mesh, cutter], engine="manifold")
+        if overlap.is_empty:
+            continue
+        # A shared face can produce zero volume and an undefined center of mass.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            volume = float(overlap.volume)
+        if not math.isfinite(volume) or abs(volume) > 0:
+            raise ValueError(f"{label} overlaps keep-out {record['name']!r} with positive volume.")
+
+
+def add_feature(
+    base: trimesh.Trimesh, region: Region, keepouts: tuple[trimesh.Trimesh, ...] = (),
+) -> tuple[trimesh.Trimesh, dict]:
     label = f"Region {region.name!r}"
     data = region.addition.read_bytes()
     feature = read_solid(data, f"{label} addition")
@@ -141,7 +230,14 @@ def add_feature(base: trimesh.Trimesh, region: Region) -> tuple[trimesh.Trimesh,
     if (feature_min < minimum).any() or (feature_max > maximum).any():
         raise ValueError(f"{label} addition extends outside its bounding box.")
 
+    addition_record = solid_record(region.addition, data, feature)
     try:
+        if keepouts:
+            feature = trimesh.boolean.difference([feature, *keepouts], engine="manifold")
+            if feature.is_empty:
+                raise ValueError("keep-outs removed the entire addition.")
+            if not feature.is_volume or feature.body_count != 1:
+                raise ValueError("keep-outs must leave a single connected watertight addition.")
         overlap = trimesh.boolean.intersection([base, feature], engine="manifold")
         overlap_volume = 0.0 if overlap.is_empty else float(overlap.volume)
         if not math.isfinite(overlap_volume) or overlap_volume <= 0:
@@ -153,14 +249,17 @@ def add_feature(base: trimesh.Trimesh, region: Region) -> tuple[trimesh.Trimesh,
     added_volume = float(combined.volume) - float(base.volume)
     if not combined.is_volume or not math.isfinite(added_volume) or added_volume <= 0:
         raise ValueError(f"{label} must produce a watertight solid with positive added volume.")
-    return combined, {
+    record = {
         "name": region.name,
         "min_xyz": region.min_xyz,
         "max_xyz": region.max_xyz,
-        "addition": solid_record(region.addition, data, feature),
+        "addition": addition_record,
         "overlap_mm3": overlap_volume,
         "added_volume_mm3": added_volume,
     }
+    if keepouts:
+        record["trimmed_volume_mm3"] = max(0.0, addition_record["volume_mm3"] - float(feature.volume))
+    return combined, record
 
 
 def write_outputs(outputs: dict[Path, bytes]) -> None:
@@ -189,16 +288,22 @@ def reinforce(config_path: Path) -> dict:
 
     source_bytes = recipe.source.read_bytes()
     source = read_solid(source_bytes, f"Source {recipe.source}")
+    keepouts = [load_keepout(keepout) for keepout in recipe.keepouts]
+    check_clearance(source, keepouts, "Source STL")
+    cutters = tuple(mesh for mesh, _ in keepouts)
     combined = source
     region_reports = []
     for region in recipe.regions:
-        combined, region_report = add_feature(combined, region)
+        combined, region_report = add_feature(combined, region, cutters)
         region_reports.append(region_report)
 
     output_bytes = trimesh.exchange.stl.export_stl(combined)
     exported = read_solid(output_bytes, "Exported STL")
     if exported.volume <= source.volume:
         raise ValueError("The exported STL must retain positive added volume.")
+    if keepouts and exported.body_count != 1:
+        raise ValueError("The exported STL must be a single connected solid when keep-outs are used.")
+    check_clearance(exported, keepouts, "Exported STL")
     report = {
         "units": "mm",
         "report_path": str(recipe.report),
@@ -212,6 +317,8 @@ def reinforce(config_path: Path) -> dict:
         "regions": region_reports,
         "output": solid_record(recipe.output, output_bytes, exported),
     }
+    if keepouts:
+        report["keepouts"] = [record for _, record in keepouts]
     report_bytes = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
     write_outputs({recipe.output: output_bytes, recipe.report: report_bytes})
     return report
@@ -219,7 +326,7 @@ def reinforce(config_path: Path) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("recipe", type=Path, help="TOML recipe with named regions and STL paths")
+    parser.add_argument("recipe", type=Path, help="TOML recipe with named regions, STL paths, and optional keep-outs")
     args = parser.parse_args()
     try:
         report = reinforce(args.recipe)
