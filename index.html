@@ -504,6 +504,11 @@ qidi tune --help</code></pre></div>
 </section>
 <section aria-labelledby="direct-tools"><h2 id="direct-tools">Standalone tools and integrations</h2>
 <p>Use the <a href="#standalone-examples">copy and paste script examples</a> to get started. The tables below list the script arguments. See the <a href="#bridge-tool-examples">bridge tool examples</a> for individual Moonraker and Orca Alpha calls.</p>
+<p>Each script below prints usage and examples with <code>--help</code>. Put a command name before <code>--help</code> to see that command’s options.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read help for a tool or subcommand</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python -B mesh_ops.py --help &amp;&amp;
+  ./modeling-venv/bin/python -B mesh_audit.py --help &amp;&amp;
+  ./modeling-venv/bin/python -B qidi.py upload --help)</code></pre></div>
 <h3 id="job-utilities">Project setup, slicing, and audits</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>init_grip_project.py [--project NAME] [--source-dir DIR] [--bed-type TYPE] [--mesh PATH] [--printer-json PATH] [--process-json PATH] [--filament-json PATH]</code></td><td>Write a starter TOML and copy the resolved inputs into a new project. The <a href="#initialize-project">initialization walkthrough</a> lists all defaults and missing-input behavior.</td></tr>
@@ -1497,12 +1502,48 @@ print(f"Chamfer: watertight={report['watertight']}, bodies={report['body_count']
 print(f"Volume change: {report['volume_delta_mm3']:+.1f} mm³")
 PYTHON
   "$python" -B mesh_audit.py "$demo/enclosure.stl" \
-    --compare "$demo/chamfered.stl" --z-list 4
+    --compare "$demo/chamfered.stl" --z-list 4,5.25,5.75
   "$python" -B mesh_audit.py "$demo/chamfered.stl" \
     --z-list 4 --wall-thickness z 3.1 0.25
   printf 'Demo STLs saved in %s\n' "$demo"
 )</code></pre></div>
-<p>Expect one watertight body and a volume change of −6 mm³. The bevel removes a 1 × 1 mm right triangle along 12 mm of edge. The Z probe at X = 3.1 mm, Y = 0.25 mm should show a material span from Z = 0 to 5.25 mm. At Z = 4 mm, the comparison should show one enclosed hole with unchanged X bounds of 2–10 mm and Y bounds of 2–6 mm.</p>
+<h3 id="mesh-ops-chamfer-output">Verify the chamfer and cavity</h3>
+<p>In the captured comparison, <code>enclosure.stl</code> is the baseline and <code>chamfered.stl</code> is the revised mesh. Z = 4 mm samples below the bevel. Z = 5.25 and 5.75 mm sample inside it.</p>
+<div class="snippet"><div class="snippet-bar"><span>Chamfer export summary</span></div><pre tabindex="0"><code>Chamfer: watertight=True, bodies=1
+Volume change: -6.0 mm³</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span><code>mesh_audit.py --compare</code> at three heights</span></div><pre tabindex="0"><code>File: enclosure.stl | watertight=True | faces=28
+Compared file: chamfered.stl | watertight=True | faces=32
+Bounds XYZ (mm) | Baseline | Compared | Delta [dx, dy, dz]
+  Extents: [12.0, 8.0, 6.0] | [12.0, 8.0, 6.0] | [0.0, 0.0, 0.0]
+  Min: [0.0, 0.0, 0.0] | [0.0, 0.0, 0.0] | [0.0, 0.0, 0.0]
+  Max: [12.0, 8.0, 6.0] | [12.0, 8.0, 6.0] | [0.0, 0.0, 0.0]
+  Z=  4.00 mm
+    Baseline: X[  0.00,  12.00] (span 12.00) | Y[  0.00,   8.00] (span  8.00) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(4.0) Xspan=12.0mm
+    Compared: X[  0.00,  12.00] (span 12.00) | Y[  0.00,   8.00] (span  8.00) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(4.0) Xspan=10.0mm
+    Delta span: X +0 mm, Y +0 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                     | Compared                     | Delta
+    Island 1 -&gt; 1  | X[0.00, 12.00] Y[0.00, 8.00] | X[0.00, 12.00] Y[0.00, 8.00] | X[+0.00, +0.00] Y[+0.00, +0.00]
+    Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]
+  Z=  5.25 mm
+    Baseline: X[  0.00,  12.00] (span 12.00) | Y[  0.00,   8.00] (span  8.00) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(4.0) Xspan=8.0mm
+    Compared: X[  0.00,  12.00] (span 12.00) | Y[  0.25,   8.00] (span  7.75) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(4.12) Xspan=8.0mm
+    Delta span: X +0 mm, Y -0.25 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                     | Compared                     | Delta
+    Island 1 -&gt; 1  | X[0.00, 12.00] Y[0.00, 8.00] | X[0.00, 12.00] Y[0.25, 8.00] | X[+0.00, +0.00] Y[+0.25, +0.00]
+    Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]
+  Z=  5.75 mm
+    Baseline: X[  0.00,  12.00] (span 12.00) | Y[  0.00,   8.00] (span  8.00) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(4.0) Xspan=8.0mm
+    Compared: X[  0.00,  12.00] (span 12.00) | Y[  0.75,   8.00] (span  7.25) | ent=2 | closed_loops=2 | islands=1 | holes=1 | midY(4.38) Xspan=10.0mm
+    Delta span: X +0 mm, Y -0.75 mm | closed loops +0 | islands +0 | holes +0
+    XY bounds (mm) | Baseline                     | Compared                     | Delta
+    Island 1 -&gt; 1  | X[0.00, 12.00] Y[0.00, 8.00] | X[0.00, 12.00] Y[0.75, 8.00] | X[+0.00, +0.00] Y[+0.75, +0.00]
+    Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Z-axis probe at the beveled edge (excerpt)</span></div><pre tabindex="0"><code>  Wall thickness along Z at X=3.1, Y=0.25 mm: 5.25 mm [0, 5.25]</code></pre></div>
+<ul>
+<li><strong>Check the cavity.</strong> At all three heights, <code>holes=1</code> and <code>Hole 1 -&gt; 1</code> match the original cavity. Both columns give <code>X[2.00, 10.00] Y[2.00, 6.00]</code>, and all four deltas in the hole row are zero. Those are the cavity bounds at the sampled heights.</li>
+<li><strong>Check the exterior.</strong> The <code>Island 1 -&gt; 1</code> row shows the minimum Y moving inward by 0.25 mm at Z = 5.25 and by 0.75 mm at Z = 5.75. The Z probe at X = 3.1, Y = 0.25 finds material up to 5.25 mm. The export reports one watertight body and 6 mm³ removed.</li>
+</ul>
+<p><code>midY(...) Xspan</code> samples section vertices near the midpoint of the slice. The matched <code>Hole</code> row gives the bounds of the cavity contour itself.</p>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>
