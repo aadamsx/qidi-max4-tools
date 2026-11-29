@@ -358,19 +358,21 @@ def sloped_flange(
     if offset_x_mm <= 0 or band_height_mm <= 0 or steps < 1:
         raise ValueError("offset_x_mm, band_height_mm must be > 0 and steps >= 1")
     x_min, x_max = float(x_range[0]), float(x_range[1])
+    x_mid = 0.5 * (x_min + x_max)
     parts: list[trimesh.Trimesh] = [mesh]
 
     for i in range(1, steps + 1):
         # Tallest band gets smallest X offset; lowest band gets full offset_x_mm
         x_frac = i / steps
         h_frac = (steps - i + 1) / steps
-        band = trimesh.boolean.intersection(
-            [mesh, _make_sloped_band(y1, z1, y2, z2, x_min, x_max, band_height_mm * h_frac)],
-            engine="manifold",
-        )
-        if band.is_empty:
-            continue
-        for sign in (-1.0, 1.0):
+        h = band_height_mm * h_frac
+        for sign, (bx0, bx1) in ((-1.0, (x_min, x_mid)), (1.0, (x_mid, x_max))):
+            band = trimesh.boolean.intersection(
+                [mesh, _make_sloped_band(y1, z1, y2, z2, bx0, bx1, h)],
+                engine="manifold",
+            )
+            if band.is_empty:
+                continue
             shifted = band.copy()
             shifted.apply_translation([sign * offset_x_mm * x_frac, 0.0, 0.0])
             parts.append(shifted)
