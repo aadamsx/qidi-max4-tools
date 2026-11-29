@@ -160,6 +160,52 @@ def fill_box(mesh: trimesh.Trimesh, min_xyz: Sequence[float], max_xyz: Sequence[
     return _solid_after_edit(trimesh.boolean.union([mesh, make_box(min_xyz, max_xyz)], engine="manifold"))
 
 
+def flush_trim_axis(
+    mesh: trimesh.Trimesh,
+    axis: str,
+    keep_range: Sequence[float],
+    clip_bounds: Sequence[Sequence[float]],
+) -> trimesh.Trimesh:
+    """Trim outside keep_range along axis, confined to the clip box in millimeters."""
+    _require_volume(mesh, "Source mesh")
+    if axis not in ("x", "y", "z"):
+        raise ValueError("Trim axis must be x, y, or z.")
+    index = AXES.index(axis)
+    keep_low, keep_high = _coordinates(keep_range, 2, "Keep range")
+    if keep_low >= keep_high:
+        raise ValueError("Keep range must be strictly increasing.")
+    if len(clip_bounds) != 2:
+        raise ValueError("Clip bounds must contain the minimum and maximum XYZ corners.")
+    lower = _coordinates(clip_bounds[0], 3, "Clip minimum")
+    upper = _coordinates(clip_bounds[1], 3, "Clip maximum")
+    if np.any(lower >= upper):
+        raise ValueError("Clip minimum must be strictly below clip maximum on every axis.")
+
+    lower = np.maximum(lower, mesh.bounds[0])
+    upper = np.minimum(upper, mesh.bounds[1])
+    cutters = []
+    if np.all(lower < upper):
+        if lower[index] < keep_low:
+            low_cut_end = upper.copy()
+            low_cut_end[index] = min(keep_low, upper[index])
+            cutters.append(make_box(lower, low_cut_end))
+        if upper[index] > keep_high:
+            high_cut_start = lower.copy()
+            high_cut_start[index] = max(keep_high, lower[index])
+            cutters.append(make_box(high_cut_start, upper))
+
+    if cutters:
+        result = trimesh.boolean.difference([mesh, *cutters], engine="manifold")
+        if result.is_empty:
+            raise ValueError("The trim removes the entire source solid.")
+        _require_volume(result, "Trimmed mesh")
+    else:
+        result = mesh.copy()
+    if result.body_count != 1:
+        raise ValueError("The trim must leave one connected body.")
+    return result
+
+
 def angled_plane_cut(
     mesh: trimesh.Trimesh,
     y1: float,
@@ -317,6 +363,9 @@ def main() -> None:
   relocate_feature(mesh, cut_box, copy_box, delta)
                                                   Cut and replace with shifted material.
   fill_box(mesh, min_xyz, max_xyz)                Union a solid box.
+  flush_trim_axis(mesh, axis, keep_range, clip_bounds)
+                                                  Cut outside the keep range inside an XYZ box.
+                                                  Use axis x, y, or z and model-space millimeters.
   angled_plane_cut(mesh, y1, z1, y2, z2, x_range, y_range, side='above')
                                                   Cut above or below a line within XY bounds.
   radial_thicken(mesh, radius_mm, clip_box, angles_deg=..., steps=1, *, mask=None)
@@ -328,6 +377,11 @@ def main() -> None:
                                                   Choose min/max on the other axes in XYZ order.
   export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)
                                                   Validate a fresh STL and return a report.
+
+Bounded trim example in Python
+  from mesh_ops import flush_trim_axis, make_box
+  box = make_box((0, 0, 0), (10, 6, 4))
+  trimmed = flush_trim_axis(box, "x", (2, 8), ((0, 0, 0), (10, 6, 4)))
 
 Chamfer example in Python (box is a solid mesh):
   chamfer_outside_edge(box, edge_axis="x", sides=("min", "max"), size_mm=1)

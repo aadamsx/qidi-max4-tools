@@ -13,6 +13,7 @@ from mesh_ops import (
     chamfer_outside_edge,
     export_and_validate,
     fill_box,
+    flush_trim_axis,
     make_box,
     radial_thicken,
     relocate_feature,
@@ -214,6 +215,74 @@ class MeshOpsTests(unittest.TestCase):
             with self.subTest(axis=axis, sides=sides, size=size):
                 with self.assertRaises(ValueError):
                     chamfer_outside_edge(self.block, axis, sides, size)
+
+    def test_flush_trim_axis_sets_exact_x_span_and_preserves_source(self):
+        clip = ((0, 0, 0), (10, 6, 4))
+        original_vertices = self.block.vertices.copy()
+        original_faces = self.block.faces.copy()
+
+        trimmed = flush_trim_axis(self.block, "x", (2, 8), clip)
+
+        self.assert_solid(trimmed, 144)
+        np.testing.assert_array_equal(trimmed.bounds, [[2, 0, 0], [8, 6, 4]])
+        np.testing.assert_array_equal(self.block.vertices, original_vertices)
+        np.testing.assert_array_equal(self.block.faces, original_faces)
+
+    def test_flush_trim_axis_removes_only_material_inside_clip_bounds(self):
+        clip = ((1, 0, 0), (9, 3, 2))
+        trimmed = flush_trim_axis(self.block, "x", (2, 8), clip)
+
+        self.assert_solid(trimmed, 228)
+        np.testing.assert_array_equal(trimmed.bounds, self.block.bounds)
+        for point, expected in (
+            ([1.25, 1.25], [(0, 1), (2, 8), (9, 10)]),
+            ([4.25, 1.25], [(0, 10)]),
+            ([1.25, 3.25], [(0, 10)]),
+        ):
+            with self.subTest(yz=point):
+                spans = probe_mesh(trimmed, 0, point)["spans"]
+                self.assertEqual(
+                    [(span["min_mm"], span["max_mm"]) for span in spans],
+                    expected,
+                )
+
+    def test_flush_trim_axis_supports_one_sided_cuts_on_another_axis(self):
+        trimmed = flush_trim_axis(self.block, "y", (2, 9), ((0, 0, 0), (10, 6, 4)))
+
+        self.assert_solid(trimmed, 160)
+        np.testing.assert_array_equal(trimmed.bounds, [[0, 2, 0], [10, 6, 4]])
+
+    def test_flush_trim_axis_leaves_nonintersecting_cuts_unchanged(self):
+        for keep, clip in (
+            ((0, 4), ((0, 0, 0), (10, 6, 4))),
+            ((1, 3), ((12, 0, 0), (14, 6, 4))),
+        ):
+            with self.subTest(keep=keep, clip=clip):
+                trimmed = flush_trim_axis(self.block, "z", keep, clip)
+                self.assert_solid(trimmed, 240)
+                np.testing.assert_array_equal(trimmed.bounds, self.block.bounds)
+
+    def test_flush_trim_axis_rejects_invalid_parameters(self):
+        bounds = ((0, 0, 0), (10, 6, 4))
+        for axis, keep, clip in (
+            ("t", (2, 8), bounds),
+            ("x", (8, 2), bounds),
+            ("x", (2, float("inf")), bounds),
+            ("x", (2, 8), ((10, 0, 0), (0, 6, 4))),
+            ("x", (2, 8), ((0, 0, float("nan")), (10, 6, 4))),
+        ):
+            with self.subTest(axis=axis, keep=keep, clip=clip):
+                with self.assertRaises(ValueError):
+                    flush_trim_axis(self.block, axis, keep, clip)
+
+    def test_flush_trim_axis_rejects_empty_and_disconnected_results(self):
+        for bounds in (
+            ((0, 0, 0), (10, 6, 4)),
+            ((3, 0, 0), (7, 6, 4)),
+        ):
+            with self.subTest(clip=bounds):
+                with self.assertRaises(ValueError):
+                    flush_trim_axis(self.block, "x", (11, 12), bounds)
 
     def test_export_validates_stl_and_reports_section_deltas(self):
         with TemporaryDirectory() as folder:
