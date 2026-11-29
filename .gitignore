@@ -8,5 +8,9 @@
 !/qidi-max4-automation.html
 !/README.md
 
+!/tests/
+/tests/*
+!/tests/test_mesh_wall_thicken.py
+
 # Mesh preparation tied to a specific local model.
 /extract_scar_lower.py
