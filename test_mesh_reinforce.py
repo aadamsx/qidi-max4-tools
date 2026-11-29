@@ -1,7 +1,8 @@
-"""Offline CLI tests using disposable rectangular solids with known volumes."""
+"""Offline CLI tests using disposable synthetic solids with known volumes."""
 
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -130,6 +131,77 @@ class MeshReinforceTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(self.output.read_bytes(), repeated_output.read_bytes())
+
+    def test_sloped_display_stand_addition_preserves_opening(self):
+        platform = trimesh.creation.box(bounds=[[0, 0, 0], [24, 14, 4]])
+        opening = trimesh.creation.box(bounds=[[3, 5, -1], [7, 9, 5]])
+        self.source = self.recipe.parent / "parts/display platform.stl"
+        trimesh.boolean.difference([platform, opening], engine="manifold").export(self.source)
+        self.source_bytes = self.source.read_bytes()
+
+        wedge = trimesh.creation.extrude_triangulation(
+            [[14, 3], [20, 3], [14, 8]], [[0, 1, 2]], height=6,
+        )
+        wedge.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [1, 0, 0]))
+        wedge.apply_translation([0, 10, 0])
+        feature = dict(
+            name="display_stand_wedge",
+            addition="parts/stand wedge.stl",
+            min_xyz=[13.99, 3.99, 2.99],
+            max_xyz=[20.01, 10.01, 8.01],
+        )
+        wedge_path = self.recipe.parent / feature["addition"]
+        wedge.export(wedge_path)
+        feature_bytes = wedge_path.read_bytes()
+
+        result = self.run_recipe(feature)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reinforced = trimesh.load_mesh(self.output)
+        self.assertTrue(reinforced.is_volume)
+        self.assertEqual(reinforced.body_count, 1)
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        self.assertAlmostEqual(report["regions"][0]["added_volume_mm3"], 57.6, places=4)
+        self.assertEqual(self.source.read_bytes(), self.source_bytes)
+        self.assertEqual(wedge_path.read_bytes(), feature_bytes)
+
+        audit_path = self.root / "stand comparison.json"
+        script = Path(__file__).with_name("mesh_audit.py").resolve()
+        comparison = subprocess.run(
+            [sys.executable, "-B", str(script), str(self.source), "--compare", str(self.output),
+             "--z-list", "3.5,5", "--json-out", str(audit_path)],
+            cwd=self.root, capture_output=True, text=True, timeout=30,
+        )
+
+        self.assertEqual(comparison.returncode, 0, comparison.stderr)
+        audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        self.assertTrue(audit["compare"]["watertight"])
+        at_opening, at_slope = audit["compare"]["z_slices"]
+        opening_delta, slope_delta = audit["compare"]["z_slice_deltas"]
+        opening_bounds = [{"x_min": 3, "x_max": 7, "y_min": 5, "y_max": 9}]
+        self.assertEqual(audit["z_slices"][0]["hole_bounds_mm"], opening_bounds)
+        self.assertEqual(at_opening["hole_bounds_mm"], opening_bounds)
+        self.assertEqual((opening_delta["islands_delta"], opening_delta["holes_delta"]), (0, 0))
+        self.assertFalse(audit["z_slices"][1]["present"])
+        self.assertEqual(at_slope["island_bounds_mm"], [{"x_min": 14, "x_max": 17.6, "y_min": 4, "y_max": 10}])
+        self.assertEqual(slope_delta["feature_matches"]["islands"]["added"], [1])
+
+    def test_open_and_disconnected_additions_are_rejected(self):
+        addition_path = self.recipe.parent / self.first["addition"]
+        box = trimesh.load_mesh(addition_path)
+        open_box = box.copy()
+        open_box.update_faces(list(range(len(open_box.faces) - 1)))
+        disconnected = trimesh.util.concatenate([
+            trimesh.creation.box(bounds=[[8, 2, 2], [12, 3, 3]]),
+            trimesh.creation.box(bounds=[[8, 5, 5], [12, 6, 6]]),
+        ])
+        for addition, diagnostic in ((open_box, "watertight"), (disconnected, "single connected solid")):
+            with self.subTest(diagnostic=diagnostic):
+                addition.export(addition_path)
+                before = addition_path.read_bytes()
+                self.assert_rejected(self.run_recipe(self.first), diagnostic)
+                self.assert_new_outputs_absent()
+                self.assertEqual(addition_path.read_bytes(), before)
 
     def test_later_feature_outside_its_region_leaves_no_outputs(self):
         too_small = {**self.second, "max_xyz": [13, 5, 5]}
