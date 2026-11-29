@@ -1,4 +1,4 @@
-"""Offline tests for mesh operations on synthetic blocks."""
+"""Offline tests for mesh operations on synthetic solids."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +13,7 @@ from mesh_ops import (
     export_and_validate,
     fill_box,
     make_box,
+    radial_thicken,
     relocate_feature,
     shift_thicken,
 )
@@ -74,10 +75,89 @@ class MeshOpsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Y coordinates must differ"):
             angled_plane_cut(self.block, 0, 1, 0, 3, [2, 8], [0, 6])
 
+    def test_angled_cut_removes_only_below_plane_inside_xy_window(self):
+        result = angled_plane_cut(self.block, 0, 1, 6, 3, [2, 8], [0, 6], side="below")
+        self.assert_solid(result, 168)
+        np.testing.assert_array_equal(result.bounds, self.block.bounds)
+        for x, y, bottom in ((5, 1.5, 1.5), (5, 4.5, 2.5), (1, 1.5, 0), (9, 4.5, 0)):
+            with self.subTest(x=x, y=y):
+                spans = probe_mesh(result, 2, [x, y])["spans"]
+                self.assertEqual(len(spans), 1)
+                self.assertAlmostEqual(spans[0]["min_mm"], bottom)
+                self.assertAlmostEqual(spans[0]["max_mm"], 4)
+
+    def test_angled_cut_below_matches_line_crossing_source_floor(self):
+        result = angled_plane_cut(self.block, 6, 1, 0, -1, [2, 8], [0, 6], side="below")
+        self.assert_solid(result, 231)
+        for y, bottom in ((1.5, 0), (4.5, 0.5)):
+            with self.subTest(y=y):
+                spans = probe_mesh(result, 2, [5, y])["spans"]
+                self.assertEqual(len(spans), 1)
+                self.assertAlmostEqual(spans[0]["min_mm"], bottom)
+
+    def test_angled_cut_rejects_unknown_side(self):
+        with self.assertRaisesRegex(ValueError, "must be 'above' or 'below'"):
+            angled_plane_cut(self.block, 0, 1, 6, 3, [2, 8], [0, 6], side="left")
+
     def test_angled_cut_ignores_window_outside_the_mesh(self):
         result = angled_plane_cut(self.block, 0, 1, 6, 3, [1e8, 1e8 + 1], [0, 6])
         self.assert_solid(result, 240)
         np.testing.assert_array_equal(result.vertices, self.block.vertices)
+
+    def test_radial_thicken_clips_curved_solid_and_applies_mask(self):
+        turn = trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0])
+        source = trimesh.creation.cylinder(radius=2, height=4, sections=64, transform=turn)
+        mask = trimesh.creation.cylinder(radius=2.4, height=4, sections=64, transform=turn)
+        clip = make_box([-2.3, -1, -3], [2.5, 1, -0.25])
+        original_vertices = source.vertices.copy()
+
+        thickened = radial_thicken(source, 0.75, clip)
+        masked = radial_thicken(source, 0.75, clip, mask=mask)
+        for mesh in (thickened, masked):
+            self.assertTrue(mesh.is_watertight)
+            self.assertTrue(mesh.is_volume)
+            self.assertEqual(mesh.body_count, 1)
+        self.assertGreater(thickened.volume, masked.volume)
+        self.assertGreater(masked.volume, source.volume)
+        np.testing.assert_allclose(thickened.bounds, [[-2.3, -2, -2.75], [2.5, 2, 2]], atol=1e-6)
+
+        # The extra material stops at the cylindrical mask inside the clip box.
+        np.testing.assert_allclose(masked.bounds[:, 2], [-2.4, 2], atol=1e-6)
+        np.testing.assert_array_equal(source.vertices, original_vertices)
+
+    def test_radial_thicken_steps_fill_between_source_and_full_shift(self):
+        source = make_box([0, 0, 0], [1, 3, 4])
+        clip = make_box([0, 0, 0], [3.25, 3, 4])
+        result = radial_thicken(source, 2.25, clip, angles_deg=(0,), steps=3)
+        self.assert_solid(result, 39)
+        np.testing.assert_array_equal(result.bounds, [[0, 0, 0], [3.25, 3, 4]])
+
+    def test_dense_masked_radial_thickening_survives_stl_round_trip(self):
+        roller = trimesh.creation.cylinder(radius=3, sections=96, segment=((0, -4, 0), (0, 4, 0)))
+        mask = trimesh.creation.cylinder(radius=4.25, sections=128, segment=((0, -5, 0), (0, 5, 0)))
+        clip = make_box((-5, -4.5, -5), (5, 4.5, 0))
+        thickened = radial_thicken(roller, 1.5, clip, angles_deg=range(-180, 1, 15), steps=2, mask=mask)
+
+        with TemporaryDirectory() as folder:
+            report = export_and_validate(thickened, Path(folder) / "roller.stl")
+
+        self.assertTrue(report["watertight"])
+        self.assertEqual(report["body_count"], 1)
+        self.assertAlmostEqual(report["bounds_mm"][0][2], -4.25)
+        self.assertAlmostEqual(report["bounds_mm"][1][2], 3)
+        self.assertGreater(report["volume_mm3"], roller.volume)
+
+    def test_radial_thicken_rejects_invalid_sampling(self):
+        for radius, kwargs in (
+            (0, {}),
+            (float("nan"), {}),
+            (1, {"angles_deg": ()}),
+            (1, {"angles_deg": (float("inf"),)}),
+            (1, {"steps": 0}),
+        ):
+            with self.subTest(radius=radius, kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    radial_thicken(self.block, radius, self.block, **kwargs)
 
     def test_export_validates_stl_and_reports_section_deltas(self):
         with TemporaryDirectory() as folder:

@@ -2,7 +2,7 @@
 """Compose local STL edits in model-space millimeters using Manifold booleans."""
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 import math
 from pathlib import Path
 
@@ -10,8 +10,10 @@ import numpy as np
 import trimesh
 
 from mesh_audit import compare_reports, load_mesh, parse_z_list, summarize_mesh
-from mesh_ramp import build_ramp
 from mesh_reinforce import STL_COORDINATE_LIMIT, read_solid, write_outputs
+
+
+UNDERSIDE_ANGLES_DEG = (-180, -150, -120, -90, -60, -30, 0)
 
 
 def _coordinates(values: Sequence[float], size: int, label: str) -> np.ndarray:
@@ -49,6 +51,21 @@ def make_box(min_xyz: Sequence[float], max_xyz: Sequence[float]) -> trimesh.Trim
     return box
 
 
+def _validate_steps(steps: int) -> None:
+    if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
+        raise ValueError("Steps must be a positive integer.")
+
+
+def _shifted_copies(
+    mesh: trimesh.Trimesh, shifts: Iterable[np.ndarray],
+) -> Iterable[trimesh.Trimesh]:
+    for delta in shifts:
+        shifted = mesh.copy().apply_translation(delta)
+        if np.any(np.abs(shifted.vertices) > STL_COORDINATE_LIMIT):
+            raise ValueError("Shifted geometry exceeds the STL coordinate range.")
+        yield shifted
+
+
 def shift_thicken(
     mesh: trimesh.Trimesh, delta: Sequence[float], clip_box: trimesh.Trimesh, steps: int = 1,
 ) -> trimesh.Trimesh:
@@ -58,20 +75,64 @@ def shift_thicken(
     shift = _coordinates(delta, 3, "Delta")
     if not shift.any():
         raise ValueError("Delta must be nonzero.")
-    if isinstance(steps, bool) or not isinstance(steps, (int, np.integer)) or steps < 1:
-        raise ValueError("Steps must be a positive integer.")
-
+    _validate_steps(steps)
+    shifts = (shift * (index / steps) for index in range(1, steps + 1))
     additions = []
-    for index in range(1, steps + 1):
-        shifted = mesh.copy().apply_translation(shift * (index / steps))
-        if np.any(np.abs(shifted.vertices) > STL_COORDINATE_LIMIT):
-            raise ValueError("Shifted geometry exceeds the STL coordinate range.")
+    for shifted in _shifted_copies(mesh, shifts):
         clipped = trimesh.boolean.intersection([shifted, clip_box], engine="manifold")
         if not clipped.is_empty and clipped.volume > 0:
             additions.append(clipped)
     if not additions:
         return mesh.copy()
     return _solid_after_edit(trimesh.boolean.union([mesh, *additions], engine="manifold"))
+
+
+def radial_thicken(
+    mesh: trimesh.Trimesh,
+    radius_mm: float,
+    clip_box: trimesh.Trimesh,
+    angles_deg: Sequence[float] = UNDERSIDE_ANGLES_DEG,
+    steps: int = 1,
+    *,
+    mask: trimesh.Trimesh | None = None,
+) -> trimesh.Trimesh:
+    """Union clipped copies offset at sampled XZ angles and radii up to radius_mm.
+
+    Angles start at +X and increase toward +Z. The mask clips additions only.
+    """
+    _require_volume(mesh, "Source mesh")
+    _require_volume(clip_box, "Clip box")
+    if not 0 < radius_mm <= STL_COORDINATE_LIMIT:
+        raise ValueError("Radius must be positive and finite at STL precision.")
+    _validate_steps(steps)
+    angles = np.asarray(angles_deg, dtype=float)
+    if angles.ndim != 1 or not angles.size or not np.isfinite(angles).all():
+        raise ValueError("Angles must be a nonempty sequence of finite values in degrees.")
+    radians = np.deg2rad(np.unique(angles % 360))
+    directions = np.column_stack((np.cos(radians), np.zeros_like(radians), np.sin(radians)))
+    # Keep nominally axial shifts on their axis despite trigonometric round-off.
+    directions[np.abs(directions) < 4 * np.finfo(float).eps] = 0
+
+    clips = [clip_box]
+    if mask is not None:
+        _require_volume(mask, "Mask")
+        clips.append(mask)
+    shifts = (
+        direction * (radius_mm * (index / steps))
+        for index in range(1, steps + 1)
+        for direction in directions
+    )
+    # A shared intersection clips every shifted copy. Union first to avoid
+    # triangulating the same clip boundaries in each intermediate solid.
+    swept = trimesh.boolean.union(list(_shifted_copies(mesh, shifts)), engine="manifold")
+    clipped = trimesh.boolean.intersection([swept, *clips], engine="manifold")
+    if clipped.is_empty or clipped.volume <= 0:
+        result = mesh.copy()
+    else:
+        result = _solid_after_edit(trimesh.boolean.union([mesh, clipped], engine="manifold"))
+    if result.body_count != 1:
+        raise ValueError("Radial thickening must leave one connected body. Check the clip and radial steps.")
+    return result
 
 
 def relocate_feature(
@@ -107,10 +168,13 @@ def angled_plane_cut(
     z2: float,
     x_range: Sequence[float],
     y_range: Sequence[float],
+    side: str = "above",
 ) -> trimesh.Trimesh:
-    """Remove material above the YZ line within the stated X and Y ranges."""
+    """Remove material on the chosen Z side of the YZ line, within the X and Y ranges."""
     _require_volume(mesh, "Source mesh")
-    y1, z1, y2, z2 = _coordinates([y1, z1, y2, z2], 4, "YZ line")
+    if side not in ("above", "below"):
+        raise ValueError("Cut side must be 'above' or 'below'.")
+    y1, z1, y2, z2 = _coordinates([y1, z1, y2, z2], 4, "YZ line").tolist()
     if y1 == y2:
         raise ValueError("The two Y coordinates must differ.")
     x_min, x_max = _coordinates(x_range, 2, "X range").tolist()
@@ -118,26 +182,33 @@ def angled_plane_cut(
     if x_min >= x_max or y_min >= y_max:
         raise ValueError("X and Y ranges must each have a lower bound below the upper bound.")
 
-    (mesh_x_min, mesh_y_min, _), (mesh_x_max, mesh_y_max, mesh_z_max) = mesh.bounds.tolist()
+    (mesh_x_min, mesh_y_min, mesh_z_min), (mesh_x_max, mesh_y_max, mesh_z_max) = mesh.bounds.tolist()
     x_min, x_max = max(x_min, mesh_x_min), min(x_max, mesh_x_max)
     y_min, y_max = max(y_min, mesh_y_min), min(y_max, mesh_y_max)
     if x_min >= x_max or y_min >= y_max:
         return mesh.copy()
 
-    slope = (float(z2) - float(z1)) / (float(y2) - float(y1))
-    z_start = float(z1) + slope * (float(y_min) - float(y1))
-    z_end = float(z1) + slope * (float(y_max) - float(y1))
-    _coordinates([z_start, z_end], 2, "Plane heights at the Y range endpoints")
-    top = max(mesh_z_max, z_start, z_end)
-    if min(z_start, z_end) >= mesh_z_max:
+    slope = (z2 - z1) / (y2 - y1)
+    line = [z1 + slope * (y_min - y1), z1 + slope * (y_max - y1)]
+    _coordinates(line, 2, "Plane heights at the Y range endpoints")
+    above = side == "above"
+    if (above and min(line) >= mesh_z_max) or (not above and max(line) <= mesh_z_min):
         return mesh.copy()
 
-    # Build a ramp upside down in negative Z, then reflect it to make the cutter.
-    cutter = build_ramp(
-        [x_min, y_min, -top], [x_max, y_max, -min(z_start, z_end)],
-        start_height=top - z_start, end_height=top - z_end, axis="y",
-    )
-    cutter.apply_transform(np.diag([1.0, 1.0, -1.0, 1.0]))
+    # Extend the flat cap past the line and source to keep eight distinct corners.
+    z_edge = max(mesh_z_max, *line) if above else min(mesh_z_min, *line)
+    direction = 1 if above else -1
+    padding = max(mesh_z_max - mesh_z_min, abs(z_edge) * np.finfo(np.float32).eps)
+    cap = float(np.clip(z_edge + direction * padding, -STL_COORDINATE_LIMIT, STL_COORDINATE_LIMIT))
+    xyz_low = [x_min, y_min, min(*line, cap)]
+    xyz_high = [x_max, y_max, max(*line, cap)]
+    cutter = make_box(xyz_low, xyz_high)
+    vertices = cutter.vertices.copy()
+    line_heights = np.where(vertices[:, 1] == cutter.bounds[0, 1], line[0], line[1])
+    sloped_face = vertices[:, 2] == cutter.bounds[0 if above else 1, 2]
+    vertices[sloped_face, 2] = line_heights[sloped_face]
+    cutter.vertices = vertices.astype(np.float32).astype(float)
+    _require_volume(cutter, "Plane cutter at float32 STL precision")
     return _solid_after_edit(trimesh.boolean.difference([mesh, cutter], engine="manifold"))
 
 
@@ -200,8 +271,12 @@ def main() -> None:
   relocate_feature(mesh, cut_box, copy_box, delta)
                                                   Cut and replace with shifted material.
   fill_box(mesh, min_xyz, max_xyz)                Union a solid box.
-  angled_plane_cut(mesh, y1, z1, y2, z2, x_range, y_range)
-                                                  Cut above a line within XY bounds.
+  angled_plane_cut(mesh, y1, z1, y2, z2, x_range, y_range, side='above')
+                                                  Cut above or below a line within XY bounds.
+  radial_thicken(mesh, radius_mm, clip_box, angles_deg=..., steps=1, *, mask=None)
+                                                  Add clipped XZ shifts at sampled angles and radii.
+                                                  Default angles cover -180 to 0 in 30° increments.
+                                                  A solid mask limits the added material.
   export_and_validate(mesh, out_stl, baseline_stl=None, z_list=None)
                                                   Validate a fresh STL and return a report.
 
