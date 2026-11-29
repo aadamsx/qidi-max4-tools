@@ -1169,7 +1169,7 @@ PYTHON</code></pre></div>
 <tr><td><code>--y-band MM</code></td><td>Half-width around the cut’s mid-Y, default 2 mm. A 2 mm half-width selects vertices up to 2 mm on either side.</td></tr>
 <tr><td><code>--wall-thickness AXIS U V</code></td><td>Report each solid span intersected by the axis-aligned line at the other two coordinates. Repeat the option to measure more locations.</td></tr>
 <tr><td><code>--step AXIS SIDE U1 V1 U2 V2</code></td><td>Compare the selected <code>min</code> or <code>max</code> surface at two locations along the same axis. Repeat the option to measure more pairs.</td></tr>
-<tr><td><code>--bodies</code></td><td>Print the body count and up to eight components per mesh, ordered by absolute volume. With <code>--compare</code>, each file header is followed by its own body report in the terminal. See the <a href="#mesh-ops-body-cleanup-demo">before-and-after cleanup demo</a>.</td></tr>
+<tr><td><code>--bodies</code></td><td>Print the body count and up to eight components per mesh, ordered by absolute volume. With <code>--compare</code>, each file header is followed by its own body report. With <code>--json-out</code>, the file includes every component for each mesh. See the <a href="#mesh-ops-body-cleanup-json">cleanup JSON example</a>.</td></tr>
 <tr><td><code>--json-out PATH</code></td><td>Create a new file for the full JSON report with sorted keys. Existing destinations are refused. The terminal prints <code>Wrote JSON report:</code> with the report path on success.</td></tr>
 <tr><td><code>-h</code>, <code>--help</code></td><td>Show the available arguments and exit. Pass it in place of the input path.</td></tr>
 </tbody></table></div>
@@ -1183,6 +1183,7 @@ PYTHON</code></pre></div>
 <tr><td><code>islands</code>, <code>holes</code></td><td>Counts of solid areas and enclosed voids in a cut with vertices. The fields are <code>null</code> when the cut’s contours cannot be classified.</td></tr>
 <tr><td><code>island_bounds_mm</code>, <code>hole_bounds_mm</code></td><td>Lists of <code>x_min</code>, <code>x_max</code>, <code>y_min</code>, and <code>y_max</code> for each island’s outer contour or hole boundary. Coordinates are in millimeters. An empty list means the cut has no contours of that type. <code>null</code> means classification is unavailable. Empty cuts omit these fields.</td></tr>
 <tr><td><code>mid_y_mm</code>, <code>mid_y_x_span_mm</code></td><td>Added to the cut only when at least one vertex falls in the mid-Y band.</td></tr>
+<tr><td><code>bodies</code>, <code>compare.bodies</code></td><td>With <code>--bodies</code>, list the components of the baseline and, when compared, the second mesh. Each entry records a one-based <code>index</code>, signed <code>volume_mm3</code>, <code>watertight</code> status, and XYZ lower and upper corners as <code>bounds_mm</code>. Entries are sorted by absolute volume.</td></tr>
 <tr><td><code>compare</code></td><td>Second mesh summary, XYZ <code>bounds_delta_mm</code> arrays, and <code>z_slice_deltas</code> with <code>x_span_delta_mm</code>, <code>y_span_delta_mm</code>, <code>closed_loops_delta</code>, <code>islands_delta</code>, and <code>holes_delta</code>. Present only with <code>--compare</code>.</td></tr>
 <tr><td><code>compare.z_slice_deltas[].feature_matches</code></td><td><code>islands</code> and <code>holes</code> each record matched pairs with <code>method</code> and edge deltas, added and removed indices, and unresolved indices. The method is <code>overlap</code> or <code>shape</code>. An unclassifiable cut makes these groups <code>null</code>.</td></tr>
 <tr><td><code>wall_thickness</code></td><td>Optional list of wall probes with the axis, sample coordinates, status (<code>measured</code>, <code>empty</code>, or <code>ambiguous</code>), and solid spans. Each span gives <code>min_mm</code>, <code>max_mm</code>, and <code>thickness_mm</code>.</td></tr>
@@ -1726,7 +1727,7 @@ chamfered: 315 mm³ | watertight=True | bodies=1</code></pre></div>
     Delta span: X +0 mm, Y -0.5 mm | closed loops +0 | islands +0 | holes +0
     Hole 1 -&gt; 1    | X[2.00, 10.00] Y[2.00, 6.00] | X[2.00, 10.00] Y[2.00, 6.00] | X[+0.00, +0.00] Y[+0.00, +0.00]</code></pre></div>
 <h3 id="mesh-ops-body-cleanup-demo">Compare bodies before and after sliver cleanup</h3>
-<p>Build an STL with a 10 mm cube and a detached 0.05 mm dust cube. The demo runs <code>clean_slivers</code>, exports the result as <code>cleaned.stl</code>, and calls <code>--bodies --compare</code> once to show both body reports and the section comparison. The demo also tries cleanup on two full-size cubes.</p>
+<p>Build an STL with a 10 mm cube and a detached 0.05 mm dust cube. The demo runs <code>clean_slivers</code>, exports the result as <code>cleaned.stl</code>, and compares both STLs with <code>--bodies</code>. It prints the section comparison and <a href="#mesh-ops-body-cleanup-json">saves both body reports as JSON</a>. The demo also tries cleanup on two full-size cubes.</p>
 <div class="snippet"><div class="snippet-bar"><span>Compare bodies before and after cleaning a synthetic STL</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
   set -e
   cd "$HOME/Documents/QIDI Max4/tools"
@@ -1754,7 +1755,17 @@ cleaned = clean_slivers(dusty)
 export_and_validate(cleaned, demo / "cleaned.stl")
 PY_BODIES
   "$python" -B mesh_audit.py "$qidi_body_demo/box-with-dust.stl" \
-    --bodies --compare "$qidi_body_demo/cleaned.stl" --z-list 0.02,5
+    --bodies --compare "$qidi_body_demo/cleaned.stl" --z-list 0.02,5 \
+    --json-out "$qidi_body_demo/comparison.json"
+  "$python" -B - "$qidi_body_demo/comparison.json" &lt;&lt;'PY_REPORT'
+import json
+from pathlib import Path
+import sys
+
+report = json.loads(Path(sys.argv[1]).read_text())
+body_fields = {"bodies": report["bodies"], "compare": {"bodies": report["compare"]["bodies"]}}
+print(json.dumps(body_fields, indent=2, sort_keys=True))
+PY_REPORT
   "$python" -B - "$qidi_body_demo" &lt;&lt;'PY_CLEAN'
 from pathlib import Path
 import sys
@@ -1802,6 +1813,373 @@ Connected bodies: 1
 Connected bodies: 2
   #1 | volume=1000 mm³ | watertight=True | bounds_mm=[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]
   #2 | volume=1000 mm³ | watertight=True | bounds_mm=[[15.0, 0.0, 0.0], [25.0, 10.0, 10.0]]</code></pre></div>
+<h4 id="mesh-ops-body-cleanup-json">Save both body reports as JSON</h4>
+<p>Run the <a href="#mesh-ops-body-cleanup-demo">copy/paste cleanup demo</a> to write <code>comparison.json</code> in its temporary folder. The terminal prints the saved path and the body fields shown below. Open the saved file for the full comparison with bounds and slice deltas.</p>
+<p>The top-level <code>bodies</code> array describes the dusty STL. <code>compare.bodies</code> describes the cleaned STL. The 1,000 mm³ cube has the same record in both arrays, and the small second body appears only in the baseline array.</p>
+<div class="snippet"><div class="snippet-bar"><span>Actual body fields from comparison.json (excerpt)</span></div><pre tabindex="0"><code>{
+  &quot;bodies&quot;: [
+    {
+      &quot;bounds_mm&quot;: [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          10.0,
+          10.0,
+          10.0
+        ]
+      ],
+      &quot;index&quot;: 1,
+      &quot;volume_mm3&quot;: 1000.0,
+      &quot;watertight&quot;: true
+    },
+    {
+      &quot;bounds_mm&quot;: [
+        [
+          15.0,
+          0.0,
+          0.0
+        ],
+        [
+          15.05,
+          0.05,
+          0.05
+        ]
+      ],
+      &quot;index&quot;: 2,
+      &quot;volume_mm3&quot;: 0.00012500048056246493,
+      &quot;watertight&quot;: true
+    }
+  ],
+  &quot;compare&quot;: {
+    &quot;bodies&quot;: [
+      {
+        &quot;bounds_mm&quot;: [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            10.0,
+            10.0,
+            10.0
+          ]
+        ],
+        &quot;index&quot;: 1,
+        &quot;volume_mm3&quot;: 1000.0,
+        &quot;watertight&quot;: true
+      }
+    ]
+  }
+}</code></pre></div>
+<details><summary>Full captured comparison.json</summary>
+<p>The temporary paths in <code>source_file</code> and <code>compare.source_file</code> vary on each run.</p>
+<div class="snippet"><pre tabindex="0"><code>{
+  &quot;bodies&quot;: [
+    {
+      &quot;bounds_mm&quot;: [
+        [
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          10.0,
+          10.0,
+          10.0
+        ]
+      ],
+      &quot;index&quot;: 1,
+      &quot;volume_mm3&quot;: 1000.0,
+      &quot;watertight&quot;: true
+    },
+    {
+      &quot;bounds_mm&quot;: [
+        [
+          15.0,
+          0.0,
+          0.0
+        ],
+        [
+          15.05,
+          0.05,
+          0.05
+        ]
+      ],
+      &quot;index&quot;: 2,
+      &quot;volume_mm3&quot;: 0.00012500048056246493,
+      &quot;watertight&quot;: true
+    }
+  ],
+  &quot;bounds_mm&quot;: {
+    &quot;extents_xyz&quot;: [
+      15.05,
+      10.0,
+      10.0
+    ],
+    &quot;max&quot;: [
+      15.05,
+      10.0,
+      10.0
+    ],
+    &quot;min&quot;: [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  &quot;compare&quot;: {
+    &quot;bodies&quot;: [
+      {
+        &quot;bounds_mm&quot;: [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            10.0,
+            10.0,
+            10.0
+          ]
+        ],
+        &quot;index&quot;: 1,
+        &quot;volume_mm3&quot;: 1000.0,
+        &quot;watertight&quot;: true
+      }
+    ],
+    &quot;bounds_delta_mm&quot;: {
+      &quot;extents_xyz&quot;: [
+        -5.05,
+        0.0,
+        0.0
+      ],
+      &quot;max&quot;: [
+        -5.05,
+        0.0,
+        0.0
+      ],
+      &quot;min&quot;: [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    &quot;bounds_mm&quot;: {
+      &quot;extents_xyz&quot;: [
+        10.0,
+        10.0,
+        10.0
+      ],
+      &quot;max&quot;: [
+        10.0,
+        10.0,
+        10.0
+      ],
+      &quot;min&quot;: [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    &quot;faces&quot;: 12,
+    &quot;source_file&quot;: &quot;/private/tmp/qidi-body-demo.xuQ2ZOLw/cleaned.stl&quot;,
+    &quot;vertices&quot;: 8,
+    &quot;watertight&quot;: true,
+    &quot;winding_consistent&quot;: true,
+    &quot;z_slice_deltas&quot;: [
+      {
+        &quot;closed_loops_delta&quot;: -1,
+        &quot;feature_matches&quot;: {
+          &quot;holes&quot;: {
+            &quot;added&quot;: [],
+            &quot;matches&quot;: [],
+            &quot;removed&quot;: [],
+            &quot;unresolved_baseline&quot;: [],
+            &quot;unresolved_compared&quot;: []
+          },
+          &quot;islands&quot;: {
+            &quot;added&quot;: [],
+            &quot;matches&quot;: [
+              {
+                &quot;baseline_index&quot;: 1,
+                &quot;bounds_delta_mm&quot;: {
+                  &quot;x_max&quot;: 0.0,
+                  &quot;x_min&quot;: 0.0,
+                  &quot;y_max&quot;: 0.0,
+                  &quot;y_min&quot;: 0.0
+                },
+                &quot;compared_index&quot;: 1,
+                &quot;method&quot;: &quot;overlap&quot;
+              }
+            ],
+            &quot;removed&quot;: [
+              2
+            ],
+            &quot;unresolved_baseline&quot;: [],
+            &quot;unresolved_compared&quot;: []
+          }
+        },
+        &quot;holes_delta&quot;: 0,
+        &quot;islands_delta&quot;: -1,
+        &quot;x_span_delta_mm&quot;: -5.05,
+        &quot;y_span_delta_mm&quot;: 0.0,
+        &quot;z_mm&quot;: 0.02
+      },
+      {
+        &quot;closed_loops_delta&quot;: 0,
+        &quot;feature_matches&quot;: {
+          &quot;holes&quot;: {
+            &quot;added&quot;: [],
+            &quot;matches&quot;: [],
+            &quot;removed&quot;: [],
+            &quot;unresolved_baseline&quot;: [],
+            &quot;unresolved_compared&quot;: []
+          },
+          &quot;islands&quot;: {
+            &quot;added&quot;: [],
+            &quot;matches&quot;: [
+              {
+                &quot;baseline_index&quot;: 1,
+                &quot;bounds_delta_mm&quot;: {
+                  &quot;x_max&quot;: 0.0,
+                  &quot;x_min&quot;: 0.0,
+                  &quot;y_max&quot;: 0.0,
+                  &quot;y_min&quot;: 0.0
+                },
+                &quot;compared_index&quot;: 1,
+                &quot;method&quot;: &quot;overlap&quot;
+              }
+            ],
+            &quot;removed&quot;: [],
+            &quot;unresolved_baseline&quot;: [],
+            &quot;unresolved_compared&quot;: []
+          }
+        },
+        &quot;holes_delta&quot;: 0,
+        &quot;islands_delta&quot;: 0,
+        &quot;x_span_delta_mm&quot;: 0.0,
+        &quot;y_span_delta_mm&quot;: 0.0,
+        &quot;z_mm&quot;: 5.0
+      }
+    ],
+    &quot;z_slices&quot;: [
+      {
+        &quot;closed_loops&quot;: 1,
+        &quot;entities&quot;: 1,
+        &quot;hole_bounds_mm&quot;: [],
+        &quot;holes&quot;: 0,
+        &quot;island_bounds_mm&quot;: [
+          {
+            &quot;x_max&quot;: 10.0,
+            &quot;x_min&quot;: 0.0,
+            &quot;y_max&quot;: 10.0,
+            &quot;y_min&quot;: 0.0
+          }
+        ],
+        &quot;islands&quot;: 1,
+        &quot;present&quot;: true,
+        &quot;x_max&quot;: 10.0,
+        &quot;x_min&quot;: 0.0,
+        &quot;x_span&quot;: 10.0,
+        &quot;y_max&quot;: 10.0,
+        &quot;y_min&quot;: 0.0,
+        &quot;y_span&quot;: 10.0,
+        &quot;z_mm&quot;: 0.02
+      },
+      {
+        &quot;closed_loops&quot;: 1,
+        &quot;entities&quot;: 1,
+        &quot;hole_bounds_mm&quot;: [],
+        &quot;holes&quot;: 0,
+        &quot;island_bounds_mm&quot;: [
+          {
+            &quot;x_max&quot;: 10.0,
+            &quot;x_min&quot;: 0.0,
+            &quot;y_max&quot;: 10.0,
+            &quot;y_min&quot;: 0.0
+          }
+        ],
+        &quot;islands&quot;: 1,
+        &quot;mid_y_mm&quot;: 5.0,
+        &quot;mid_y_x_span_mm&quot;: 10.0,
+        &quot;present&quot;: true,
+        &quot;x_max&quot;: 10.0,
+        &quot;x_min&quot;: 0.0,
+        &quot;x_span&quot;: 10.0,
+        &quot;y_max&quot;: 10.0,
+        &quot;y_min&quot;: 0.0,
+        &quot;y_span&quot;: 10.0,
+        &quot;z_mm&quot;: 5.0
+      }
+    ]
+  },
+  &quot;faces&quot;: 24,
+  &quot;source_file&quot;: &quot;/private/tmp/qidi-body-demo.xuQ2ZOLw/box-with-dust.stl&quot;,
+  &quot;vertices&quot;: 16,
+  &quot;watertight&quot;: true,
+  &quot;winding_consistent&quot;: true,
+  &quot;z_slices&quot;: [
+    {
+      &quot;closed_loops&quot;: 2,
+      &quot;entities&quot;: 2,
+      &quot;hole_bounds_mm&quot;: [],
+      &quot;holes&quot;: 0,
+      &quot;island_bounds_mm&quot;: [
+        {
+          &quot;x_max&quot;: 10.0,
+          &quot;x_min&quot;: 0.0,
+          &quot;y_max&quot;: 10.0,
+          &quot;y_min&quot;: 0.0
+        },
+        {
+          &quot;x_max&quot;: 15.05,
+          &quot;x_min&quot;: 15.0,
+          &quot;y_max&quot;: 0.05,
+          &quot;y_min&quot;: 0.0
+        }
+      ],
+      &quot;islands&quot;: 2,
+      &quot;present&quot;: true,
+      &quot;x_max&quot;: 15.05,
+      &quot;x_min&quot;: 0.0,
+      &quot;x_span&quot;: 15.05,
+      &quot;y_max&quot;: 10.0,
+      &quot;y_min&quot;: 0.0,
+      &quot;y_span&quot;: 10.0,
+      &quot;z_mm&quot;: 0.02
+    },
+    {
+      &quot;closed_loops&quot;: 1,
+      &quot;entities&quot;: 1,
+      &quot;hole_bounds_mm&quot;: [],
+      &quot;holes&quot;: 0,
+      &quot;island_bounds_mm&quot;: [
+        {
+          &quot;x_max&quot;: 10.0,
+          &quot;x_min&quot;: 0.0,
+          &quot;y_max&quot;: 10.0,
+          &quot;y_min&quot;: 0.0
+        }
+      ],
+      &quot;islands&quot;: 1,
+      &quot;mid_y_mm&quot;: 5.0,
+      &quot;mid_y_x_span_mm&quot;: 10.0,
+      &quot;present&quot;: true,
+      &quot;x_max&quot;: 10.0,
+      &quot;x_min&quot;: 0.0,
+      &quot;x_span&quot;: 10.0,
+      &quot;y_max&quot;: 10.0,
+      &quot;y_min&quot;: 0.0,
+      &quot;y_span&quot;: 10.0,
+      &quot;z_mm&quot;: 5.0
+    }
+  ]
+}</code></pre></div>
+</details>
 <h3 id="mesh-ops-probe-tests">Run the offline mesh tests</h3>
 <div class="snippet"><div class="snippet-bar"><span>Run the synthetic mesh tests in the tests folder</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python -B -m unittest discover -s tests -p 'test_mesh_*.py')</code></pre></div>
