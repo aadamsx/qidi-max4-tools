@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime
 from decimal import Decimal
+from itertools import count
 import json
 import math
 from pathlib import Path
@@ -25,10 +26,27 @@ from qidi_objects import exclude_object, read_objects, show_objects
 
 TOOLS = WORKSPACE / "tools"
 DEFAULT_RECIPE = "max4-auto-slice.toml"
+CHAMBER_HEATER = "heater_generic chamber"
+CHAMBER_SENSOR = "temperature_sensor chamber"
+CHAMBER_LIMIT_MACRO = "gcode_macro heater_temp_limit"
+CHAMBER_SCALING_MACRO = "gcode_macro set_heater_scaling"
+MAX4_CHAMBER_LIMIT = 65
+CHAMBER_OBJECTS = {
+    CHAMBER_HEATER: ["temperature", "target"],
+    CHAMBER_SENSOR: ["temperature"],
+}
+FAN_LABELS = {
+    "fan_generic chamber_circulation_fan": "Chamber circulation fan",
+    "controller_fan chamber_fan": "Chamber heater fan",
+    "fan_generic auxiliary_cooling_fan": "Auxiliary fan",
+    "fan_generic auxiliary_cooling_fan2": "Auxiliary fan 2",
+}
+CHAMBER_AND_FANS = {**CHAMBER_OBJECTS, **{name: ["speed", "rpm"] for name in FAN_LABELS}}
 LIVE_OBJECTS = {
     "extruder": ["temperature", "target"],
     "heater_bed": ["temperature", "target"],
     "gcode_move": ["speed_factor", "extrude_factor"],
+    **CHAMBER_AND_FANS,
     **BOX_OBJECTS,
 }
 HISTORY_OBJECTS = {
@@ -39,6 +57,7 @@ TUNING = {
     "temp": ("M104", "Nozzle target", "extruder", "target", " °C", 1),
     "speed": ("M220", "Speed factor", "gcode_move", "speed_factor", "%", 100),
     "bed": ("M140", "Bed target", "heater_bed", "target", " °C", 1),
+    "chamber": ("M141", "Chamber target", CHAMBER_HEATER, "target", " °C", 1),
     "flow": ("M221", "Extrude factor", "gcode_move", "extrude_factor", "%", 100),
 }
 PREVIEW_MEMBERS = ("Metadata/plate_1.png", "Metadata/top_1.png")
@@ -218,12 +237,26 @@ def show_measurement(label, value, unit, scale=1):
     print(f"{label:<16}{format_measurement(value, unit, scale)}")
 
 
+def finite_measurement(value):
+    return value if type(value) in (float, int) and math.isfinite(value) else None
+
+
+def chamber_readings(status):
+    actual = finite_measurement(object_value(status, CHAMBER_HEATER, "temperature"))
+    if actual is None:
+        actual = finite_measurement(object_value(status, CHAMBER_SENSOR, "temperature"))
+    return actual, finite_measurement(object_value(status, CHAMBER_HEATER, "target"))
+
+
 def status_job(args):
     if args.json_output:
         extra = {**CONTROL_STATUS_OBJECTS["objects"], **{key: LIVE_OBJECTS[key]
                  for key in ("extruder", "heater_bed", "gcode_move")}}
-        snapshot = read_box_snapshot(Printer(), extra_objects=extra)
+        snapshot = read_box_snapshot(Printer(), extra_objects={**extra, **CHAMBER_AND_FANS})
         data = {name: snapshot.status.get(name) for name in extra}
+        data.update({name: snapshot.status[name] for name, fields in CHAMBER_AND_FANS.items()
+                     if any(finite_measurement(object_value(snapshot.status, name, field)) is not None
+                            for field in fields)})
         data["box"] = snapshot.report()
         print(json.dumps(data, indent=2, sort_keys=True))
         return 0
@@ -233,6 +266,21 @@ def status_job(args):
     live = query_objects(Printer(), LIVE_OBJECTS)
     show_measurement("Nozzle actual", object_value(live, "extruder", "temperature"), " °C")
     show_measurement("Bed actual", object_value(live, "heater_bed", "temperature"), " °C")
+    actual, target = chamber_readings(live)
+    if actual is not None:
+        show_measurement("Chamber actual", actual, " °C")
+    if target is not None:
+        show_measurement("Chamber target", target, " °C")
+    for name, label in FAN_LABELS.items():
+        speed = finite_measurement(object_value(live, name, "speed"))
+        rpm = finite_measurement(object_value(live, name, "rpm"))
+        if speed is not None or rpm is not None:
+            readings = []
+            if speed is not None:
+                readings.append(format_measurement(speed, "%", 100))
+            if rpm is not None:
+                readings.append(f"{rpm:.0f} RPM")
+            print(f"{label:<24}{' / '.join(readings)}")
     show_measurement("Speed factor", object_value(live, "gcode_move", "speed_factor"), "%", 100)
     show_measurement("Extrude factor", object_value(live, "gcode_move", "extrude_factor"), "%", 100)
     box = parse_box_state(live)
@@ -270,6 +318,80 @@ def job_elapsed(job):
     minutes, seconds = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)
     return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def watch_temperature(actual, target):
+    if target is None:
+        return format_measurement(actual, " °C")
+    return f"{format_measurement(actual, '')}/{format_measurement(target, ' °C')}"
+
+
+def watch_job(args):
+    from qidi_resume import console_messages, console_tail, number
+
+    objects = {
+        **HISTORY_OBJECTS,
+        "print_stats": [*HISTORY_OBJECTS["print_stats"], "message"],
+        "webhooks": ["state", "state_message"],
+        **{key: LIVE_OBJECTS[key] for key in ("extruder", "heater_bed")},
+        **CHAMBER_OBJECTS,
+        TOOLHEAD_SENSOR: ["filament_detected"],
+    }
+    printer = Printer()
+    filename, elapsed = "", None
+    last_summary = ""
+    for poll in count(1):
+        status = query_objects(printer, objects)
+        job = status.get("print_stats")
+        state = job.get("state") if isinstance(job, dict) else None
+        if not isinstance(state, str) or not state:
+            raise JobError("Moonraker did not report a print state for the watch.")
+        observed_name = job.get("filename")
+        if state == "printing" and (not isinstance(observed_name, str) or not observed_name):
+            raise JobError("Moonraker did not report the active print filename for the watch.")
+        duration = number(job.get("total_duration"))
+        restarted = (state == "printing" and elapsed is not None and duration is not None
+                     and duration < elapsed - 1)
+        if filename and (observed_name and filename != observed_name or restarted):
+            print(f"Watch stopped because the active print changed. Last observed {last_summary}", flush=True)
+            return 0
+        if isinstance(observed_name, str) and observed_name:
+            filename = observed_name
+        elapsed = duration
+
+        progress = format_measurement(object_value(status, "virtual_sdcard", "progress"), "%", 100)
+        nozzle = watch_temperature(object_value(status, "extruder", "temperature"),
+                                   object_value(status, "extruder", "target"))
+        bed = watch_temperature(object_value(status, "heater_bed", "temperature"),
+                                object_value(status, "heater_bed", "target"))
+        chamber = watch_temperature(*chamber_readings(status))
+        filament = object_value(status, TOOLHEAD_SENSOR, "filament_detected")
+        sensor = "unavailable"
+        if type(filament) in (bool, int) and filament in (0, 1):
+            sensor = "detected" if filament else "clear"
+        timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        label = history_text(state)
+        print(f"{timestamp} | Progress {progress} | Print state {label} | Nozzle {nozzle} | "
+              f"Bed {bed} | Chamber {chamber} | Toolhead sensor {sensor}", flush=True)
+
+        name = history_text(filename, "(no job)")
+        used = format_measurement(job.get("filament_used"), " mm")
+        last_summary = f"job {name} | {label} | Progress {progress} | Elapsed {job_elapsed(job)} | Filament {used}"
+        klipper_state = object_value(status, "webhooks", "state")
+        failed = state == "error" or klipper_state in ("error", "shutdown")
+        if state != "printing" or failed or poll == args.max_polls:
+            if state == "printing" and not failed:
+                print(f"Watch reached the {poll}-poll limit.")
+            print(f"Final observed {last_summary}", flush=True)
+            if failed and klipper_state in ("error", "shutdown"):
+                print(f"Klipper state: {klipper_state}.", flush=True)
+            message = job.get("message") or object_value(status, "webhooks", "state_message")
+            if isinstance(message, str) and message.strip():
+                print(f"Printer message: {history_text(message)}", flush=True)
+            if state == "paused" or failed:
+                print(console_tail(console_messages(printer)), flush=True)
+            return 1 if failed else 0
+        time.sleep(args.interval)
 
 
 def layer_number(value):
@@ -394,20 +516,70 @@ def history_job(args):
     return code
 
 
+def validate_chamber_target(status, target):
+    if finite_measurement(object_value(status, CHAMBER_HEATER, "target")) is None:
+        raise JobError("Klipper did not report a controllable chamber heater.")
+    settings = object_value(status, "configfile", "settings")
+    if not isinstance(settings, dict):
+        raise JobError("Klipper did not report configured chamber temperature limits.")
+    minimum = finite_measurement(object_value(settings, CHAMBER_HEATER, "min_temp"))
+    maximum = finite_measurement(object_value(settings, CHAMBER_HEATER, "max_temp"))
+    if minimum is None or maximum is None or minimum >= maximum:
+        raise JobError("Klipper did not report valid configured chamber temperature limits.")
+
+    macro_min = finite_measurement(object_value(status, CHAMBER_LIMIT_MACRO, "chamber_min"))
+    macro_max = finite_measurement(object_value(status, CHAMBER_LIMIT_MACRO, "chamber_max"))
+    minimum = max(0, minimum, macro_min if macro_min is not None else 0)
+    # The stock Max4 macro target limit is 65 °C. The heater's shutdown limit is separate.
+    maximum = min(MAX4_CHAMBER_LIMIT, maximum, macro_max if macro_max is not None else MAX4_CHAMBER_LIMIT)
+
+    scaling = object_value(status, CHAMBER_SCALING_MACRO, "scaled_heaters")
+    chamber_scaling = scaling.get("chamber") if isinstance(scaling, dict) else None
+    if chamber_scaling is not None and target > 0:
+        if not isinstance(chamber_scaling, dict):
+            raise JobError("Klipper did not report valid chamber heater scaling.")
+        scale, bump, scaled_min, scaled_max = (finite_measurement(chamber_scaling.get(name))
+                                               for name in ("scale", "bump", "minimum", "maximum"))
+        if None in (scale, bump, scaled_min, scaled_max) or scale <= 0 or scaled_min >= scaled_max:
+            raise JobError("Klipper did not report valid chamber heater scaling.")
+        minimum = max(minimum, scaled_min)
+        maximum = min(maximum, scaled_max)
+        effective = min(scaled_max, max(scaled_min, (target + bump) * scale))
+    else:
+        effective = target
+
+    if minimum > maximum or maximum <= 0:
+        raise JobError("Klipper did not report a valid chamber heating range.")
+    if target != 0 and not minimum <= target <= maximum:
+        raise JobError(f"Chamber target must be 0 °C (off) or within {minimum:g}–{maximum:g} °C.")
+    if not math.isclose(effective, target, abs_tol=1e-6):
+        raise JobError(f"Klipper chamber heater scaling would change {target:g} °C to {effective:g} °C.")
+
+
 def tune_job(args):
     requested = [(getattr(args, option), spec) for option, spec in TUNING.items()
                  if getattr(args, option) is not None]
     if not requested:
-        raise JobError("Supply at least one of --temp, --speed, --bed, or --flow.")
+        raise JobError("Supply at least one of --temp, --speed, --bed, --chamber, or --flow.")
     for option in ("speed", "flow"):
         if getattr(args, option) == 0:
             raise JobError(f"--{option} must be greater than zero.")
     commands = [f"{spec[0]} S{Decimal(str(value)).normalize():f}" for value, spec in requested]
 
     printer = Printer()
-    state = query_objects(printer, {"webhooks": ["state"]})
+    preflight = {"webhooks": ["state"]}
+    if args.chamber is not None:
+        preflight.update({
+            CHAMBER_HEATER: ["target"],
+            "configfile": ["settings"],
+            CHAMBER_LIMIT_MACRO: ["chamber_min", "chamber_max"],
+            CHAMBER_SCALING_MACRO: ["scaled_heaters"],
+        })
+    state = query_objects(printer, preflight)
     if object_value(state, "webhooks", "state") != "ready":
         raise JobError("Klipper must be ready to apply live tuning.")
+    if args.chamber is not None:
+        validate_chamber_target(state, args.chamber)
     error = None
     try:
         result = printer.call("moonraker_gcode_script", {"script": "\n".join(commands)}, timeout=30)
@@ -534,6 +706,26 @@ def objects_job(args):
         print(f"Verified exclusion of {excluded!r} from {snapshot.filename!r}.")
     else:
         show_objects(snapshot)
+    return 0
+
+
+def recover_excluded_job(args):
+    from qidi_objects import OBJECT_FIELDS
+    from qidi_recover import read_exclusions, recover_plate, validate_paths
+
+    source = args.plate.expanduser()
+    output = args.out.expanduser() if args.out else source.with_name(f"{source.stem}-excluded.3mf")
+    validate_paths(source, output)
+    printer = Printer()
+    status = query_objects(printer, OBJECT_FIELDS)
+    exclusions = read_exclusions(status, lambda: moonraker_get(
+        f"{printer.url}/server/history/list?limit=1&order=desc", "Moonraker print history",
+    ))
+    width, depth, height = recover_plate(source, output, exclusions)
+    print(f"Job {exclusions.filename!r} ({exclusions.origin})")
+    print(f"Recovered {len(exclusions.names)} object(s): {', '.join(map(repr, exclusions.names))}")
+    print(f"Centered on the Max4 bed at Z=0; span {width:.2f} × {depth:.2f} × {height:.2f} mm.")
+    print(f"Recovery plate {output}")
     return 0
 
 
@@ -682,6 +874,13 @@ def positive_int(raw):
     return number
 
 
+def positive_seconds(raw):
+    seconds = nonnegative(raw)
+    if seconds == 0:
+        raise argparse.ArgumentTypeError("Enter a positive interval in seconds.")
+    return seconds
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -711,7 +910,8 @@ def build_parser():
                              help="Run or tier directory. Otherwise select the project's latest accepted tier.")
         return sub
 
-    status = add("status", "Show printer state, progress, temperatures, overrides, and QIDI Box status when enabled.", status_job)
+    status = add("status", "Show printer state, progress, temperatures, fans, overrides, and QIDI Box status when enabled.",
+                 status_job)
     status.add_argument("--json", dest="json_output", action="store_true", help="Emit printer status and Box diagnostics as JSON.")
     diagnostics = add("box", "Read QIDI Box inventory, firmware activity, and mutation blockers.", box_job,
                       example_args="--json")
@@ -729,6 +929,17 @@ def build_parser():
     selection.add_argument("--list", dest="list_objects", action="store_true", help="List objects without changing the print.")
     for sub in (objects, exclude):
         sub.add_argument("--json", dest="json_output", action="store_true", help="Emit the object snapshot as JSON.")
+    recover = add("recover-excluded", "Create a centered 3MF of the excluded objects from one print.",
+                  recover_excluded_job, example_args="--3mf original.3mf --out recovery.3mf")
+    recover.add_argument("--3mf", dest="plate", type=Path, required=True, metavar="PATH",
+                         help="Original arranged 3MF for the active or latest print.")
+    recover.add_argument("--out", type=Path, metavar="PATH",
+                         help="New geometry-only 3MF (default: SOURCE-excluded.3mf beside the source).")
+    watch = add("watch", "Watch live print progress until the print stops or pauses.", watch_job,
+                example_args="--interval 15")
+    watch.add_argument("--interval", type=positive_seconds, default=15, metavar="SEC",
+                       help="Seconds between polls (default %(default)s).")
+    watch.add_argument("--max-polls", type=positive_int, metavar="N", help="Stop after this many status polls.")
     add("ping", "Check the configured Moonraker /server/info endpoint.", ping_job)
     history = add("history", "Show print history, the current job, and local runs.", history_job,
                   example_args="--limit 5 --files", project=True)
@@ -756,10 +967,12 @@ def build_parser():
                   example_args="--project demo-enclosure --orca", project=True, run=True)
     preview.add_argument("--orca", action="store_true", help="Open the 3MF in OrcaSlicer.")
 
-    tune = add("tune", "Apply and verify at least one live Klipper override.", tune_job, example_args="--speed 100")
+    tune = add("tune", "Apply and verify at least one live Klipper override.", tune_job, example_args="--chamber 55")
     tune.add_argument("--temp", metavar="C", type=nonnegative, help="Nozzle target in degrees Celsius")
     tune.add_argument("--speed", metavar="PCT", type=nonnegative, help="Speed override as a positive percentage")
     tune.add_argument("--bed", metavar="C", type=nonnegative, help="Bed target in degrees Celsius")
+    tune.add_argument("--chamber", metavar="C", type=nonnegative,
+                      help="Chamber target in degrees Celsius within the configured Max4 bounds, or 0 to turn it off")
     tune.add_argument("--flow", metavar="PCT", type=nonnegative, help="Extrusion override as a positive percentage")
 
     refill = add("refill", "Inspect or set QIDI Box Auto-Refill.", refill_job, example_args="on")

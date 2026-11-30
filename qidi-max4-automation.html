@@ -92,7 +92,9 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#tool-inventory">Tool inventory</a></li>
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
+<li><a href="#example-qidi-watch">Watch print progress</a></li>
 <li><a href="#qidi-print-objects">Inspect and exclude print objects</a></li>
+<li><a href="#example-qidi-recover-excluded">Recover excluded objects</a></li>
 <li><a href="#qidi-runout-recovery">Recover from filament runout</a></li>
 <li><a href="#qidi-detached-tail-recovery">Clear a detached filament tail</a></li>
 <li><a href="#qidi-runout-readback-comparison">Compare runout sensor readbacks</a></li>
@@ -354,6 +356,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>orca_alpha_mcp.py</code></td><td>Client for the Alpha MCP’s profile discovery, local slice, and G-code metadata tools.</td></tr>
 <tr><td><code>solidcraft_mcp.py</code></td><td>Launches or connects to the desktop SolidCraft MCP bridge.</td></tr>
 <tr><td><code>test_qidi.py</code></td><td>Offline tests for CLI parsing, job selection, history, previews, and mocked printer controls.</td></tr>
+<tr><td><code>test_qidi_chamber.py</code>, <code>test_qidi_watch.py</code>, <code>test_qidi_recover.py</code></td><td>Offline chamber controls, progress monitoring, and excluded-object recovery tests with a synthetic plate.</td></tr>
 <tr><td><code>test_auto_slice.py</code></td><td>Offline tests with synthetic G-code and mocked slicing and printer calls.</td></tr>
 <tr><td><a href="#mesh-audit-tests"><code>test_mesh_audit.py</code></a></td><td>Offline mesh audit tests with a synthetic STL and temporary reports.</td></tr>
 <tr><td><a href="#mesh-hole-fill-tests"><code>test_mesh_hole_fill.py</code></a></td><td>Offline tests for hole-band tracking and candidate export with synthetic geometry.</td></tr>
@@ -373,17 +376,19 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <h3 id="qidi-command-reference">All qidi commands</h3>
 <p>Square brackets mark optional arguments. Use <code>qidi COMMAND --help</code> for help with a specific command. The project option can go before or after <code>history</code>, <code>slice</code>, <code>audit</code>, <code>preview</code>, and <code>upload</code>. For the last three, supply a run directory or select a project to use its latest accepted tier.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Command and options</th><th scope="col">Use</th></tr></thead><tbody>
-<tr><td><code>qidi status [--json]</code></td><td>Read the printer, current job, temperatures, live overrides, and QIDI Box status.</td></tr>
+<tr><td><code>qidi status [--json]</code></td><td>Read the current job, nozzle, bed, chamber, fans, live overrides, and QIDI Box status when available.</td></tr>
+<tr><td><code>qidi watch [--interval SEC] [--max-polls N]</code></td><td>Follow live progress and stop when the job leaves printing.</td></tr>
 <tr><td><code>qidi box [--json]</code></td><td>Inspect Box slots, filament metadata, backup matches, firmware activity, and blockers for Box changes.</td></tr>
 <tr><td><code>qidi objects [--json]</code></td><td>List the named objects, status, and XY footprints on the active or paused plate.</td></tr>
 <tr><td><code>qidi exclude (NAME_OR_INDEX | --name NAME | --index N | --list) [--json]</code></td><td><a href="#qidi-print-objects">Skip one object in the current print</a> and verify the exclusion. Use <code>--list</code> to inspect the plate.</td></tr>
+<tr><td><code>qidi recover-excluded --3mf PATH [--out PATH]</code></td><td>Create a new centered 3MF from the excluded objects on the original plate.</td></tr>
 <tr><td><code>qidi ping</code></td><td>Check the configured Moonraker endpoint.</td></tr>
 <tr><td><code>qidi history [--project NAME] [--limit N] [--files]</code></td><td>Show print history and local runs. The default limit is 10 entries per list.</td></tr>
 <tr><td><code>qidi slice [--project NAME] [--config PATH] [--print]</code></td><td>Slice and audit one plate. Supply a project or recipe path. An explicit recipe path takes priority. Add <code>--print</code> to use the optional <a href="#qidi-box-preflight">Box preflight checks</a> during upload and start.</td></tr>
 <tr><td><code>qidi audit [RUN_DIR] [--project NAME]</code></td><td>Measure an existing slice from its G-code and Orca logs.</td></tr>
 <tr><td><code>qidi preview [RUN_DIR] [--project NAME] [--orca]</code></td><td>Open the plate images in Preview, or open the saved 3MF in OrcaSlicer with the flag.</td></tr>
 <tr><td><code>qidi upload [RUN_DIR] [--project NAME] [--print]</code></td><td>Recheck a passing slice and verify the upload. Supports optional <a href="#qidi-box-preflight">Box preflight checks</a>. Add <code>--print</code> to start.</td></tr>
-<tr><td><code>qidi tune [--temp C] [--speed PCT] [--bed C] [--flow PCT]</code></td><td>Set and verify one or more live Klipper overrides.</td></tr>
+<tr><td><code>qidi tune [--temp C] [--speed PCT] [--bed C] [--chamber C] [--flow PCT]</code></td><td>Set and verify one or more live Klipper overrides.</td></tr>
 <tr><td><code>qidi slot [SLOT [--load | --match-slot SLOT]]</code></td><td>Inspect or change Box routing, load from a physical slot, or align saved spool metadata.</td></tr>
 <tr><td><code>qidi backup [SLOT ... | --clear]</code></td><td>Inspect matching slots and saved CLI preferences, save matching backup slots, or restore automatic discovery.</td></tr>
 <tr><td><code>qidi refill [on | off]</code></td><td>Inspect Auto-Refill or set and verify its Klipper value.</td></tr>
@@ -407,6 +412,37 @@ qidi tune --help</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Read the printer state</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status</code></pre></div>
 <p>Add <code>--json</code> for the structured printer snapshot. Its <code>box</code> field contains the same per-slot sensor readings as <code>qidi box --json</code>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read printer and Box status as JSON</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status --json</code></pre></div>
+<p>When the firmware exposes a chamber heater, status shows its measured temperature and target. On sensor-only configurations it shows the temperature. Chamber and auxiliary fan speeds are percentages in the terminal, with RPM when reported. JSON keeps the raw fan speed fraction and the Klipper object names, such as <code>heater_generic chamber</code>, <code>temperature_sensor chamber</code>, and <code>fan_generic auxiliary_cooling_fan</code>. <a href="https://github.com/QIDITECH/QIDI_MAX4/blob/main/config/printer.cfg">QIDI Max4 firmware configuration</a>.</p>
+<details><summary>Actual offline status with chamber and fan telemetry</summary>
+<div class="snippet"><pre tabindex="0"><code id="qidi-chamber-status-output">Printer state   ready
+Print state     printing
+Filename        sample/current.gcode
+Progress        25.0%
+Elapsed         3712.5 s
+Filament used   2.0 m
+Nozzle target   220.0 °C
+Bed target      60.0 °C
+Nozzle actual   212.5 °C
+Bed actual      58.2 °C
+Chamber actual  42.3 °C
+Chamber target  50.0 °C
+Chamber circulation fan 0.0%
+Chamber heater fan      100.0% / 2640 RPM
+Auxiliary fan           50.0% / 3100 RPM
+Auxiliary fan 2         50.0% / 3020 RPM
+Speed factor    95.0%
+Extrude factor  102.0%</code></pre></div>
+</details>
+<h4 id="example-qidi-watch"><code>qidi watch</code></h4>
+<p>Use to follow a print in the terminal. The default interval is 15 seconds. Each sample shows the current time, progress, print state, nozzle, bed, chamber and toolhead filament sensor. Temperatures with two values are actual/target. The watcher stops when the job leaves <code>printing</code>. On a pause or error it also reads any recent Klipper console messages. A job or firmware error exits with status <code>1</code>. <code>--max-polls</code> caps the number of status reads.</p>
+<div class="snippet"><div class="snippet-bar"><span>Watch the printer at the default interval</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Watch every five seconds for up to six polls</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch --interval 5 --max-polls 6</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline watch output when the job pauses</span></div><pre tabindex="0"><code id="qidi-watch-paused-output">2026-11-30T20:00:00+00:00 | Progress 42.0% | Print state printing | Nozzle 219.7/220.0 °C | Bed 59.9/60.0 °C | Chamber 42.1/45.0 °C | Toolhead sensor detected
+2026-11-30T20:00:15+00:00 | Progress 43.0% | Print state paused | Nozzle 219.7/220.0 °C | Bed 59.9/60.0 °C | Chamber 42.1/45.0 °C | Toolhead sensor clear
+Final observed job plate-demo.gcode | paused | Progress 43.0% | Elapsed 0:10:45 | Filament 1420.0 mm
+Printer message: Filament runout
+Recent Klipper console messages
+  // Filament runout detected</code></pre></div>
 <h4 id="qidi-box-diagnostics"><code>qidi box</code></h4>
 <p>Use this read-only check when a slot, backup, or refill change is blocked, or to review a write whose readback failed. It shows the selected route and loaded slot, which spools are inserted, known filament metadata, matching and preferred backups, Auto-Refill, and firmware activity. <code>Box readiness</code> applies to changes that require an idle printer.</p>
 <p>Read <code>intake_inserted</code> from <code>box_inserted_&lt;idx&gt;</code>, <code>filament_inserted</code> from <code>filament_inserted_&lt;idx&gt;</code>, and <code>runout_button</code> from <code>box_stepper slot&lt;idx&gt;.runout_button</code>. Current firmware can report the intake and downstream sensors inside each <code>box_extras.boxes</code> entry. Intake presence with a clear downstream path can indicate staged filament. A downstream reading with a clear intake can indicate a tail in the tube. The downstream sensor, controller’s loaded slot, and toolhead sensor can disagree, so the report keeps each reading separate. An unavailable sensor reading is <code>null</code>. Firmware indices start at zero.</p>
@@ -901,8 +937,13 @@ qidi tune --help</code></pre></div>
 <p>These checks read printer state and fail before upload or start if a requirement cannot be verified. Use them with <code>qidi upload</code>, <code>qidi slice --print</code>, <code>auto_slice.py --upload-only ATTEMPT_DIR</code>, <code>auto_slice.py --config TOML --print</code>, or <code>print_max4.py --config TOML</code> when uploading or starting. For a local-only slice, leave the preflight flags out. Use <a href="#qidi-box-diagnostics"><code>qidi box</code></a> to inspect live firmware activity and spool metadata.</p>
 <div class="snippet"><div class="snippet-bar"><span>Require slot 3, a matching backup in slot 4, and Auto-Refill</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project demo-bracket --print --require-slot 3 --require-backup 4 --require-refill</code></pre></div>
 <h4 id="example-qidi-tune"><code>qidi tune</code></h4>
-<p>Use to adjust a live print, for example to watch an overhang layer at 90% of the programmed speed. Klipper must be ready, and the command reads back each supplied value. <code>--speed</code> and <code>--flow</code> take percentages. <code>--temp</code> and <code>--bed</code> take degrees Celsius.</p>
+<p>Use to adjust a live print, for example to watch an overhang layer at 90% of the programmed speed. Klipper must be ready, and the command reads back each supplied value. <code>--speed</code> and <code>--flow</code> take percentages. <code>--temp</code>, <code>--bed</code>, and <code>--chamber</code> take degrees Celsius.</p>
 <div class="snippet"><div class="snippet-bar"><span>Set the live speed factor to 90%</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi tune --speed 90</code></pre></div>
+<h5 id="example-qidi-tune-chamber">Set and verify the chamber target</h5>
+<p>Choose a temperature supported by the material and printer. The live chamber heater limits apply, with a 65&nbsp;°C cap for the Max4’s stock <code>M141</code> command. A target of <code>0</code> turns the heater off. Verification checks the reported target. Watch the actual temperature with <code>qidi status</code> or <code>qidi watch</code>. <a href="https://github.com/QIDITECH/QIDI_MAX4/blob/main/config/klipper-macros-qd/heaters.cfg">QIDI chamber heater macros</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Set the chamber target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi tune --chamber 55</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline chamber target confirmation</span></div><pre tabindex="0"><code id="qidi-tune-chamber-output">Chamber target  55.0 °C
+Verified the requested settings from Klipper.</code></pre></div>
 <h4 id="example-qidi-slot"><code>qidi slot</code></h4>
 <p>Use physical slot numbers starting at 1. One connected Box has slots 1–4, which map to internal <code>slot0</code>–<code>slot3</code>. Use the first command to inspect the current state. The second selects slot 3 for T0 and verifies the saved route. Use the third when you intend to physically load slot 3. It also maps and sends <code>T2</code>, then checks the live loaded slot. <a href="https://github.com/OrcaSlicer/OrcaSlicer/blob/main/src/slic3r/Utils/QidiPrinterAgent.cpp">OrcaSlicer QIDI routing implementation</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect Box routing and the loaded spool</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot</code></pre></div>
@@ -2474,7 +2515,7 @@ Recent Klipper console messages
   1  BRACKET_LEFT   active    30.00 / 40.00           20.00 × 20.00
   2  BRACKET_RIGHT  excluded  70.00 / 37.50           20.00 × 15.00
   3  SPACER         active    100.00 / 65.00          —</code></pre></div>
-<p>Klipper must have <code>[exclude_object]</code> enabled and the active G-code must register objects. If the list is empty, enable object labeling in the slicer and check registration on a newly sliced job. After a failed or timed-out exclusion, read the list before deciding whether to retry. <a href="https://www.klipper3d.org/G-Codes.html#exclude_object">Klipper exclusion commands</a>.</p>
+<p>Klipper must have <code>[exclude_object]</code> enabled and the active G-code must register objects. If the list is empty, enable <strong>Exclude Objects</strong> in OrcaSlicer and check registration on a newly sliced job. After a failed or timed-out exclusion, read the list before deciding whether to retry. <a href="https://github.com/OrcaSlicer/OrcaSlicer/wiki/others_settings_g_code_output">Orca G-code output settings</a> · <a href="https://www.klipper3d.org/G-Codes.html#exclude_object">Klipper exclusion commands</a>.</p>
 <p>The local MCP bridge client also accepts these commands and returns JSON. A numeric <code>target</code> is a 1-based index. A quoted string is an exact Klipper name.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect objects through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" objects</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Exclude the chosen object through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
@@ -2533,6 +2574,22 @@ Recent Klipper console messages
 </details>
 <div class="snippet"><div class="snippet-bar"><span>Run the object and bridge tests with mocked printer calls</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_objects test_printer_mcp)</code></pre></div>
+<h4 id="example-qidi-recover-excluded"><code>qidi recover-excluded</code></h4>
+<p>Use the original local Orca 3MF for the print that had parts excluded. The command reads the current job’s Klipper exclusions or the latest Moonraker job record and matches the reported labels to that plate. It centers the recovered group at X=195 and Y=195&nbsp;mm, with its lowest point at Z=0. By default it writes <code>&lt;source-stem&gt;-excluded.3mf</code> beside the input. Use <code>--out</code> to choose a fresh path.</p>
+<div class="snippet"><div class="snippet-bar"><span>Write a recovery plate from the original 3MF</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi recover-excluded --3mf '/path/to/original-plate.3mf' \
+  --out '/path/to/recovery-plate.3mf'</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline recovery output</span></div><pre tabindex="0"><code id="qidi-recover-excluded-output">Job 'brackets-demo.gcode' (active print)
+Recovered 1 object(s): 'RIGHT_BRACKET_ID_1_COPY_0'
+Centered on the Max4 bed at Z=0; span 20.00 × 12.00 × 5.00 mm.
+Recovery plate brackets-recovery.3mf</code></pre></div>
+<p>Stock Moonraker’s history schema has no standard excluded-object field. Klipper can retain the list from the last print until its object state resets. Recover while that state is available, or use a history entry that recorded the exclusions. <a href="https://moonraker.readthedocs.io/en/latest/external_api/history/">Moonraker job history schema</a> · <a href="https://www.klipper3d.org/Exclude_Object.html#status-information">Klipper object status lifetime</a>.</p>
+<p>Recovery exports geometry. Your recipe supplies the machine, process, filament, and build plate presets. Review those presets and reapply any needed painting or per-object settings in Orca. Recovery stops when a label is ambiguous, the input contains multiple populated plates, or a selected object uses unsupported modifiers.</p>
+<p>In a copy of the original job TOML, set <code>source_files = ["recovery-plate.3mf"]</code> if the new plate is beside the TOML. Slice locally, then inspect the accepted tier in Orca before uploading.</p>
+<div class="snippet"><div class="snippet-bar"><span>Slice the recovery plate locally with the copied recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --config '/path/to/your/project/recovery.toml'</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Review the accepted recovery tier</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi preview '/path/to/accepted-recovery-tier' --orca</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Upload after reviewing the recovery tier</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload '/path/to/accepted-recovery-tier'</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Run the chamber, watch and recovery tests offline</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_chamber test_qidi_watch test_qidi_recover)</code></pre></div>
 <h3 id="standalone-examples">Standalone scripts</h3>
 <p>These commands use the tools under <code>~/Documents/QIDI Max4/tools/</code>. For commands that take a slice tier, replace <code>/path/to/SLICE_TIER</code> with the full path to the <code>tier-*</code> folder containing <code>sliced/plate_1.gcode</code>. The slicer prints the run folder, and <code>result.json</code> records its accepted tier.</p>
 <h4 id="example-init-grip-project"><code>init_grip_project.py</code></h4>
@@ -2692,9 +2749,11 @@ Recent Klipper console messages
   set -e
   cd "$HOME/Documents/QIDI Max4/tools"
   ./modeling-venv/bin/python -B qidi.py status --help
+  ./modeling-venv/bin/python -B qidi.py watch --help
   ./modeling-venv/bin/python -B qidi.py box --help
   ./modeling-venv/bin/python -B qidi.py objects --help
   ./modeling-venv/bin/python -B qidi.py exclude --help
+  ./modeling-venv/bin/python -B qidi.py recover-excluded --help
   ./modeling-venv/bin/python -B qidi.py ping --help
   ./modeling-venv/bin/python -B qidi.py history --help
   ./modeling-venv/bin/python -B qidi.py slice --help
