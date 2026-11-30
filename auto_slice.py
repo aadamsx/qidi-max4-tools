@@ -14,7 +14,8 @@ from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 from audit_gcode import AuditError, audit_run
-from print_max4 import JobError, Printer, WORKSPACE, load_recipe, require_file, slice_plate, write_json
+from print_max4 import Printer, WORKSPACE, load_recipe, require_file, slice_plate, transfer_job, write_json
+from qidi_box import BoxRequirements, JobError, add_preflight_options, box_requirements
 
 
 MAX_GAP_MM = 15.0
@@ -127,7 +128,9 @@ def audit_hashes(run):
     return hashes
 
 
-def run_pipeline(config, start_print=False):
+def run_pipeline(config, start_print=False, *, requirements: BoxRequirements | None = None):
+    if requirements and not start_print:
+        raise JobError("QIDI Box preflight options with --config require --print.")
     config = require_file(config)
     if not config.is_relative_to(WORKSPACE / "projects"):
         raise JobError("Keep the job TOML in a QIDI Max4 project.")
@@ -192,7 +195,7 @@ def run_pipeline(config, start_print=False):
             write_json(job / "result.json", {"accepted_attempt": attempt.name})
             print(f"Plate preview {preview}\nLocal G-code {gcode}", flush=True)
             if start_print:
-                upload_accepted(attempt, start_print=True)
+                upload_accepted(attempt, start_print=True, requirements=requirements)
             else:
                 command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--upload-only", str(attempt)])
                 print(f"Upload command\n{command}", flush=True)
@@ -202,7 +205,7 @@ def run_pipeline(config, start_print=False):
     raise JobError(f"All four tiers failed the audit or could not be measured. See {job}.")
 
 
-def upload_accepted(attempt, start_print=False):
+def upload_accepted(attempt, start_print=False, *, requirements: BoxRequirements | None = None):
     attempt = attempt.expanduser().resolve()
     if not attempt.is_relative_to(WORKSPACE / "projects"):
         raise JobError("Choose an accepted attempt under the QIDI Max4 projects folder.")
@@ -229,33 +232,31 @@ def upload_accepted(attempt, start_print=False):
         label = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(receipt["config"]).parent.name).strip("-_")[:48] or "job"
         name = f"{label}-{attempt.parent.name}-{attempt.name}.gcode"
         gcode = staged / AUDIT_FILES[0]
-        printer = Printer(staged)
-        printer.call("moonraker_server_info", {}, "moonraker-info", timeout=15)
-        printer.upload(gcode, name)
-        printer.verify_upload(gcode, name)
-        if start_print:
-            printer.start(name)
+        transfer_job(Printer(staged), gcode, name, start=start_print, requirements=requirements)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
+            "Use Box preflight options with --upload-only or with --config and --print.\n"
             "Examples (replace demo-enclosure with your project)\n"
             "  python3 auto_slice.py --config ../projects/demo-enclosure/max4-auto-slice.toml\n"
-            "  python3 auto_slice.py --upload-only /path/to/passing/tier-directory"
+            "  python3 auto_slice.py --upload-only /path/to/passing/tier-directory --require-slot 1 --require-refill"
         ),
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--config", type=Path, metavar="TOML", help="Slice and audit a job TOML under the QIDI Max4 projects directory")
     mode.add_argument("--upload-only", type=Path, metavar="ATTEMPT_DIR", help="Recheck, upload, and verify a saved passing slice")
     parser.add_argument("--print", dest="start_print", action="store_true", help="Start the print on Moonraker after verified upload")
+    add_preflight_options(parser)
     args = parser.parse_args(argv)
     try:
+        requirements = box_requirements(args)
         if args.config:
-            run_pipeline(args.config, start_print=args.start_print)
+            run_pipeline(args.config, start_print=args.start_print, requirements=requirements)
         else:
-            upload_accepted(args.upload_only, start_print=args.start_print)
+            upload_accepted(args.upload_only, start_print=args.start_print, requirements=requirements)
     except (AuditError, JobError, OSError, ValueError, KeyError, TypeError) as error:
         print(error, file=sys.stderr)
         return 1

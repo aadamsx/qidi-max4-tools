@@ -16,6 +16,8 @@ import time
 import tomllib
 from urllib.parse import quote, urlsplit
 
+from qidi_box import BoxRequirements, JobError, add_preflight_options, box_requirements, require_box_preflight
+
 
 WORKSPACE = Path(__file__).resolve().parents[1]
 ORCA = Path("/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer")
@@ -44,10 +46,6 @@ CONTROL_TRANSITIONS = {
     "resume": ({"paused"}, "printing"),
     "cancel": ({"printing", "paused"}, "cancelled"),
 }
-
-
-class JobError(Exception):
-    """A job stopped before the next stage."""
 
 
 def write_json(path, value):
@@ -236,12 +234,20 @@ class Printer:
         })
         print(f"Uploaded and byte-verified gcodes/{name}.", flush=True)
 
-    def start(self, name):
-        status = self.call("moonraker_objects_query", STATUS_OBJECTS, "pre-start-status", timeout=15)["status"]
+    def start(self, name, *, requirements: BoxRequirements | None = None):
+        reply = self.call("moonraker_objects_query", STATUS_OBJECTS, "pre-start-status", timeout=15)
+        status = reply.get("status")
+        status_file = self.run / "pre-start-status.json"
+        if not isinstance(status, dict) or any(
+            not isinstance(status.get(key), dict) for key in STATUS_OBJECTS["objects"]
+        ):
+            raise JobError(f"Moonraker did not report printer readiness. See {status_file}")
         if (status["webhooks"].get("state") != "ready"
-                or status["print_stats"].get("state") not in {"standby", "complete", "cancelled"}
+                or status["print_stats"].get("state") not in ("standby", "complete", "cancelled")
                 or status["virtual_sdcard"].get("is_active") is not False):
-            raise JobError(f"The printer is not idle and ready. See {self.run / 'pre-start-status.json'}")
+            raise JobError(f"The printer is not idle and ready. See {status_file}")
+        if requirements:
+            require_box_preflight(self, requirements)
 
         try:
             result = self.call("moonraker_print_start", {"filename": name}, "start-response", timeout=45)
@@ -262,6 +268,20 @@ class Printer:
             if attempt < 5:
                 time.sleep(2)
         raise JobError(f"Start was not confirmed for {name}. Check the live job before sending another start.")
+
+
+def transfer_job(printer, gcode, name, *, start=False, requirements: BoxRequirements | None = None):
+    """Upload and verify G-code, then optionally start with a fresh Box check."""
+    printer.call("moonraker_server_info", {}, "moonraker-info", timeout=15)
+    if requirements:
+        require_box_preflight(printer, requirements)
+    printer.upload(gcode, name)
+    printer.verify_upload(gcode, name)
+    if start:
+        if requirements:
+            printer.start(name, requirements=requirements)
+        else:
+            printer.start(name)
 
 
 def control_status(printer):
@@ -344,6 +364,9 @@ def run_control(action, filename=None):
 
 
 def run_job(args):
+    requirements = box_requirements(args)
+    if args.slice_only and requirements:
+        raise JobError("QIDI Box preflight options require an upload. Omit --slice-only.")
     config = require_file(args.config)
     if not config.is_relative_to(WORKSPACE / "projects"):
         raise JobError("Keep the job TOML in a project under the QIDI Max4 projects folder.")
@@ -381,12 +404,7 @@ def run_job(args):
         if input("Type START to upload, verify, and start. ").strip() != "START":
             raise JobError("Start declined. The G-code is available locally.")
 
-    printer = Printer(run)
-    printer.call("moonraker_server_info", {}, "moonraker-info", timeout=15)
-    printer.upload(gcode, name)
-    printer.verify_upload(gcode, name)
-    if args.start:
-        printer.start(name)
+    transfer_job(Printer(run), gcode, name, start=args.start, requirements=requirements)
 
 
 def parse_job_args(argv):
@@ -394,8 +412,10 @@ def parse_job_args(argv):
         description=__doc__, allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Omit --slice-only and --start to upload and verify without starting a print.\n"
+            "Box preflight options are checked before upload and again before --start.\n"
             "Examples\n"
             "  python3 print_max4.py --config ../projects/demo-enclosure/max4-print.toml --slice-only\n"
+            "  python3 print_max4.py --config ../projects/demo-enclosure/max4-print.toml --require-slot 1 --require-refill\n"
             "  python3 print_max4.py status\n"
             "Use COMMAND --help for status, pause, resume, and cancel options."
         ),
@@ -404,6 +424,7 @@ def parse_job_args(argv):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--slice-only", action="store_true", help="Create local outputs without contacting Moonraker")
     mode.add_argument("--start", action="store_true", help="Review and confirm, then upload, verify, and start")
+    add_preflight_options(parser)
     parser.add_argument("files", type=Path, nargs="*", metavar="FILE", help="Optional file paths that replace the TOML source_files list")
     return parser.parse_args(argv)
 

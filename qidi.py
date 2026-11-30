@@ -14,6 +14,11 @@ from zipfile import BadZipFile, ZipFile
 
 from auto_slice import passes_gate
 from print_max4 import CURL, ORCA, WORKSPACE, JobError, Printer, format_measurement, require_file
+from qidi_box import (
+    BACKUP_VARIABLE, BOX_OBJECTS, add_preflight_options, box_requirements, parse_box_state,
+    physical_slot, read_box, require_backups, require_inserted, save_variable, send_box_script,
+    slot_label, slot_name,
+)
 
 
 TOOLS = WORKSPACE / "tools"
@@ -22,7 +27,7 @@ LIVE_OBJECTS = {
     "extruder": ["temperature", "target"],
     "heater_bed": ["temperature", "target"],
     "gcode_move": ["speed_factor", "extrude_factor"],
-    "save_variables": ["variables"],
+    **BOX_OBJECTS,
 }
 HISTORY_OBJECTS = {
     "print_stats": ["state", "filename", "total_duration", "print_duration", "filament_used", "info"],
@@ -93,64 +98,60 @@ def choose_run(args):
     return saved_attempt(run) if run.name.startswith("auto-") else run
 
 
+def upload_flags(args):
+    requirements = box_requirements(args)
+    flags = ["--print"] if args.start_print else []
+    if requirements.slot is not None:
+        flags.extend(("--require-slot", requirements.slot))
+    for number in requirements.backups:
+        flags.extend(("--require-backup", number))
+    if requirements.refill:
+        flags.append("--require-refill")
+    return flags
+
+
 def slice_job(args):
+    if box_requirements(args) and not args.start_print:
+        raise JobError("Box preflight options require --print with qidi slice.")
     config = args.config
     if config is None:
         config = project_directory(args.project) / DEFAULT_RECIPE
         if not config.is_file():
             raise JobError(f"No recipe at {config}. Select a recipe with --config PATH.")
-    flags = ["--print"] if args.start_print else []
-    return run_tool("auto_slice.py", "--config", config.expanduser().resolve(), *flags)
+    return run_tool("auto_slice.py", "--config", config.expanduser().resolve(), *upload_flags(args))
 
 
 def audit_job(args):
     return run_tool("audit_gcode.py", choose_run(args))
 
 
-def box_refill_summary(live):
-    variables = object_value(live, "save_variables", "variables")
-    if not isinstance(variables, dict) or not variables.get("enable_box"):
-        return None
-    active = variables.get("last_load_slot") or variables.get("slot_sync") or "slot0"
-    idx = (
-        int(active.removeprefix("slot"))
-        if isinstance(active, str) and active.startswith("slot") and active[4:].isdigit()
-        else 0
-    )
-    sig = (
-        variables.get(f"filament_slot{idx}"),
-        variables.get(f"color_slot{idx}"),
-        variables.get(f"vendor_slot{idx}"),
-    )
-    backups = []
-    for n in range(4):
-        if n == idx:
-            continue
-        if variables.get(f"slot{n}") in (1, 2) and (
-            variables.get(f"filament_slot{n}"),
-            variables.get(f"color_slot{n}"),
-            variables.get(f"vendor_slot{n}"),
-        ) == sig:
-            backups.append(f"slot{n} (Slot {n + 1})")
-    return {
-        "active": f"{active} (Slot {idx + 1})",
-        "auto_refill": bool(variables.get("auto_reload_detect")),
-        "backups": backups,
-    }
+def show_box(box):
+    active = slot_label(box.active_slot) if box.active_slot else "unconfirmed"
+    if box.selected_slot:
+        active += " via T0"
+    elif box.selected_external:
+        active = "external feed via T0"
+    loaded = slot_label(box.loaded_slot) if box.loaded_slot else "unconfirmed"
+    if box.external_feed:
+        loaded = "external feed"
+    if (box.loaded_slot or box.external_feed) and not box.loaded_confirmed:
+        loaded += " (saved)"
+    matches = ", ".join(slot_label(number) for number in box.matching_backups) or "(none matching)"
+    configured = ", ".join(slot_label(number) for number in box.configured_backups or ()) or "(automatic)"
+    if box.configured_backups is None:
+        configured = "(invalid saved preferences)"
+    print(f"{'Box active':<16}{active}")
+    print(f"{'Box loaded':<16}{loaded}")
+    refill = {True: "ON", False: "OFF", None: "unconfirmed"}[box.auto_refill]
+    print(f"{'Auto-refill':<16}{refill}")
+    print(f"{'Backup slots':<16}{matches}")
+    print(f"{'Backup prefs':<16}{configured}")
 
 
 def upload_job(args):
-    if args.require_refill:
-        box = box_refill_summary(query_objects(Printer(), {"save_variables": ["variables"]}))
-        if not box or not box["auto_refill"] or not box["backups"]:
-            raise JobError(
-                "QIDI Box auto-refill check failed. Enable Auto-Refill on the printer "
-                "and make sure another inserted slot matches the active spool."
-            )
     attempt = choose_run(args)
     print(f"Selected tier {attempt}", flush=True)
-    flags = ["--print"] if args.start_print else []
-    return run_tool("auto_slice.py", "--upload-only", attempt, *flags)
+    return run_tool("auto_slice.py", "--upload-only", attempt, *upload_flags(args))
 
 
 def query_objects(printer, objects):
@@ -179,11 +180,9 @@ def status_job(_args):
     show_measurement("Bed actual", object_value(live, "heater_bed", "temperature"), " °C")
     show_measurement("Speed factor", object_value(live, "gcode_move", "speed_factor"), "%", 100)
     show_measurement("Extrude factor", object_value(live, "gcode_move", "extrude_factor"), "%", 100)
-    box = box_refill_summary(live)
-    if box:
-        print(f"{'Box active':<16}{box['active']}")
-        print(f"{'Auto-refill':<16}{'ON' if box['auto_refill'] else 'OFF'}")
-        print(f"{'Backup slots':<16}{', '.join(box['backups']) if box['backups'] else '(none matching)'}")
+    box = parse_box_state(live)
+    if box is not None:
+        show_box(box)
     return 0
 
 
@@ -373,21 +372,75 @@ def tune_job(args):
     return 0
 
 
-def refill_job(args):
-    target = 1 if args.state == "on" else 0
+def slot_job(args):
+    number = args.slot
+    if number is None and args.load:
+        raise JobError("--load requires a physical slot number.")
     printer = Printer()
-    result = printer.call(
-        "moonraker_gcode_script",
-        {"script": f"SAVE_VARIABLE VARIABLE=auto_reload_detect VALUE={target}"},
-        timeout=15,
-    )
-    if result.get("ok") is not True:
-        raise JobError("Moonraker did not acknowledge the auto-refill update.")
-    box = box_refill_summary(query_objects(printer, {"save_variables": ["variables"]}))
-    if not box or box["auto_refill"] != bool(target):
+    box = read_box(printer, mutation=number is not None)
+    if number is None:
+        show_box(box)
+        return 0
+
+    require_inserted(box, number)
+    load_tool = number - 1
+    targets = {0: number}
+    if args.load:
+        targets[load_tool] = number
+    updates = [save_variable(f"value_t{tool}", slot_name(slot))
+               for tool, slot in targets.items() if box.tool_slots.get(tool) != slot]
+    if updates:
+        send_box_script(printer, "\n".join(updates), "Box tool routing update")
+        box = read_box(printer, mutation=args.load)
+    if any(box.tool_slots.get(tool) != slot for tool, slot in targets.items()):
+        raise JobError(f"Could not confirm tool routing to {slot_label(number)} from Klipper.")
+
+    if args.load:
+        require_inserted(box, number)
+        send_box_script(printer, f"T{load_tool}", f"filament load from {slot_label(number)}", timeout=220)
+        box = read_box(printer)
+        if not box.loaded_confirmed or box.loaded_slot != number:
+            raise JobError(f"Could not confirm filament loaded from {slot_label(number)}. "
+                           "Check printer status before retrying.")
+        if box.selected_slot != number:
+            raise JobError(f"Filament loaded from {slot_label(number)}, but the T0 route changed.")
+    show_box(box)
+    return 0
+
+
+def backup_job(args):
+    numbers = tuple(args.slots)
+    if args.clear and numbers:
+        raise JobError("Use either --clear or a list of backup slots.")
+    if len(set(numbers)) != len(numbers):
+        raise JobError("List each backup slot only once.")
+    changing = args.clear or bool(numbers)
+    printer = Printer()
+    box = read_box(printer, mutation=changing)
+    if changing:
+        require_backups(box, numbers)
+        send_box_script(printer, save_variable(BACKUP_VARIABLE, [slot_name(slot) for slot in numbers]),
+                        "Box backup preferences update")
+        box = read_box(printer)
+        if box.configured_backups != numbers:
+            raise JobError("Could not confirm the saved backup preferences from Klipper.")
+        require_backups(box, numbers)
+    show_box(box)
+    return 0
+
+
+def refill_job(args):
+    printer = Printer()
+    box = read_box(printer, mutation=args.state is not None)
+    if args.state is not None:
+        target = args.state == "on"
+        send_box_script(printer, save_variable("auto_reload_detect", int(target)), "Box Auto-Refill update")
+        box = read_box(printer)
+        if box.auto_refill is not target:
+            raise JobError("Could not confirm auto_reload_detect from Klipper.")
+    elif box.auto_refill is None:
         raise JobError("Could not confirm auto_reload_detect from Klipper.")
-    print(f"{'Auto-refill':<16}{'ON' if box['auto_refill'] else 'OFF'}")
-    print(f"{'Backup slots':<16}{', '.join(box['backups']) if box['backups'] else '(none matching)'}")
+    show_box(box)
     return 0
 
 
@@ -507,12 +560,14 @@ def build_parser():
                        slice_job, example_args="--project demo-enclosure", project=True)
     slice_parser.add_argument("--config", type=Path, metavar="PATH",
                               help=f"Job TOML. Defaults to {DEFAULT_RECIPE} within the selected project.")
+    slice_parser.epilog += (
+        "\n\nBox preflight options require --print.\n"
+        "  qidi slice --project demo-enclosure --print --require-slot 1 --require-refill"
+    )
     upload = add("upload", "Re-audit, upload, and verify an accepted tier.", upload_job,
                  example_args="--project demo-enclosure --require-refill", project=True, run=True)
-    upload.add_argument("--require-refill", action="store_true",
-                        help="Require QIDI Box Auto-Refill ON and an inserted backup spool "
-                             "matching the active spool's filament, color, and vendor.")
     for sub in (slice_parser, upload):
+        add_preflight_options(sub)
         sub.add_argument("--print", dest="start_print", action="store_true",
                          help="Start printing after the verified upload and readiness check.")
 
@@ -528,8 +583,21 @@ def build_parser():
     tune.add_argument("--bed", metavar="C", type=nonnegative, help="Bed target in degrees Celsius")
     tune.add_argument("--flow", metavar="PCT", type=nonnegative, help="Extrusion override as a positive percentage")
 
-    refill = add("refill", "Set QIDI Box Auto-Refill and verify the setting.", refill_job, example_args="on")
-    refill.add_argument("state", choices=("on", "off"), help="Turn auto-refill on or off.")
+    refill = add("refill", "Inspect or set QIDI Box Auto-Refill.", refill_job, example_args="on")
+    refill.add_argument("state", nargs="?", choices=("on", "off"),
+                        help="Set Auto-Refill with readback. Omit to inspect.")
+
+    slot = add("slot", "Inspect the QIDI Box or select a physical slot for T0.", slot_job, example_args="3")
+    slot.add_argument("slot", nargs="?", type=physical_slot, metavar="SLOT",
+                      help="1-based physical slot. The range is detected from the connected Box count.")
+    slot.add_argument("--load", action="store_true",
+                      help="Also map and run T(SLOT-1) to physically load the selected spool.")
+
+    backup = add("backup", "Inspect or configure backup slots for CLI preflight.", backup_job, example_args="2 3")
+    backup.add_argument("slots", nargs="*", type=physical_slot, metavar="SLOT",
+                        help="Save these matching physical slots as CLI preferences. Omit to inspect.")
+    backup.add_argument("--clear", action="store_true",
+                        help="Clear saved CLI preferences and use automatic match discovery.")
 
     add("pause", "Pause the current job.", control_job)
     add("resume", "Resume the paused job.", control_job)

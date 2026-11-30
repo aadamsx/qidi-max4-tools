@@ -1,10 +1,13 @@
 """Offline CLI tests for qidi.py. All printer and macOS commands are mocked."""
 
+from ast import literal_eval
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from datetime import datetime
 import io
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -13,6 +16,7 @@ from unittest.mock import call, patch
 from zipfile import ZipFile
 
 import qidi
+from qidi_box import BoxRequirements, require_box_preflight
 from print_max4 import show_status
 
 
@@ -49,6 +53,83 @@ def invoke(*argv):
     with redirect_stdout(output), redirect_stderr(errors):
         code = qidi.main(argv)
     return code, output.getvalue(), errors.getvalue()
+
+
+class FakeBox:
+    """Offline model of the saved variables and live slot fields reported by Max4."""
+
+    def __init__(self, box_count=1):
+        self.scripts = []
+        self.ignore_writes = set()
+        self.confirm_load = True
+        self.variables = {
+            "enable_box": 1,
+            "box_count": box_count,
+            "auto_reload_detect": 0,
+            "last_load_slot": "slot0",
+            "slot_sync": "slot-1",
+            "value_t0": "slot0",
+            "value_t1": "slot2",
+        }
+        states = {f"slot{index}": 1 for index in range(4 * box_count)}
+        states.update(slot0=2, slot3=0)
+        for slot, state in states.items():
+            self.variables[slot] = state
+            self.variables[f"filament_{slot}"] = 7
+            self.variables[f"color_{slot}"] = 3
+            self.variables[f"vendor_{slot}"] = int(slot == "slot2")
+        materials = {
+            slot: {
+                "color": "#060606",
+                "filament": {"filament": "PLA Basic", "type": "PLA"},
+                "vendor": "QIDI" if slot == "slot2" else "Generic",
+            }
+            for slot in states
+        }
+        self.status = {
+            "webhooks": {"state": "ready"},
+            "print_stats": {"state": "standby", "filename": ""},
+            "virtual_sdcard": {"is_active": False},
+            "save_variables": {"variables": self.variables},
+            "box_extras": {},
+            "multi_color_controller": {
+                "hardware": {"box_count": box_count, "connected": True},
+                "operation": {"current": -1, "operate_state": 0, "error": None, "is_waiting_user": False},
+                "slots": {"last_loaded": "slot0", "states": states, "materials": materials},
+                "system": {"ready": True},
+            },
+        }
+
+    @property
+    def slots(self):
+        return self.status["multi_color_controller"]["slots"]
+
+    def call(self, tool, params, **_):
+        if tool == "moonraker_objects_list":
+            return {"objects": list(self.status)}
+        if tool == "moonraker_objects_query":
+            return {"status": deepcopy({key: self.status[key] for key in params["objects"] if key in self.status})}
+        if tool != "moonraker_gcode_script":
+            raise AssertionError(f"Unexpected printer call: {tool}")
+
+        for line in params["script"].splitlines():
+            self.scripts.append(line)
+            command, *args = shlex.split(line)
+            if command == "SAVE_VARIABLE":
+                fields = dict(value.split("=", 1) for value in args)
+                name = fields["VARIABLE"]
+                if name not in self.ignore_writes:
+                    self.variables[name] = literal_eval(fields["VALUE"])
+            elif command.startswith("T") and command[1:].isdigit() and not args:
+                if self.confirm_load:
+                    slot = self.variables[f"value_t{int(command[1:])}"]
+                    old = self.slots["last_loaded"]
+                    self.slots["states"].update({old: 1, slot: 2})
+                    self.slots["last_loaded"] = slot
+                    self.variables["last_load_slot"] = slot
+            else:
+                raise AssertionError(f"Unexpected G-code: {line}")
+        return {"ok": True}
 
 
 class ParserTests(unittest.TestCase):
@@ -133,6 +214,41 @@ class DelegationTests(unittest.TestCase):
         self.assertEqual(invoke("upload", str(ATTEMPT), "--print")[0], 7)
         self.assertEqual(run.call_args.args[0][-3:], ["--upload-only", str(ATTEMPT), "--print"])
 
+    @patch.object(qidi, "Printer")
+    @patch.object(qidi.subprocess, "run", return_value=completed(7))
+    def test_upload_and_printing_slice_forward_box_preflight_flags(self, run, printer):
+        config = PROJECT / "custom recipe.toml"
+        flags = ("--require-slot", "2", "--require-backup", "1", "--require-backup", "4", "--require-refill")
+        for arguments, original_arguments in (
+            (("upload", str(ATTEMPT)), ["--upload-only", str(ATTEMPT)]),
+            (("slice", "--config", str(config), "--print"), ["--config", str(config), "--print"]),
+        ):
+            with self.subTest(command=arguments[0]):
+                self.assertEqual(invoke(*arguments, *flags)[0], 7)
+                delegated = run.call_args.args[0]
+                self.assertEqual(delegated[:3], [sys.executable, "-B", str(qidi.TOOLS / "auto_slice.py")])
+                self.assertEqual(delegated[3:3 + len(original_arguments)], original_arguments)
+                self.assertEqual(delegated[delegated.index("--require-slot") + 1], "2")
+                self.assertEqual([delegated[index + 1] for index, value in enumerate(delegated)
+                                  if value == "--require-backup"], ["1", "4"])
+                self.assertIn("--require-refill", delegated)
+        printer.assert_not_called()
+
+    @patch.object(qidi, "Printer")
+    @patch.object(qidi.subprocess, "run")
+    def test_local_slice_with_box_requirements_fails_without_delegation(self, run, printer):
+        arguments = ("slice", "--config", str(PROJECT / "job.toml"), "--require-refill")
+        errors = io.StringIO()
+        with redirect_stderr(errors), redirect_stdout(io.StringIO()):
+            try:
+                code = qidi.main(arguments)
+            except SystemExit as error:
+                code = error.code
+        self.assertNotEqual(code, 0)
+        self.assertIn("--print", errors.getvalue())
+        run.assert_not_called()
+        printer.assert_not_called()
+
     @patch.object(qidi.subprocess, "run", return_value=completed(2))
     def test_audit_uses_read_only_helper_and_its_exit_status(self, run):
         self.assertEqual(invoke("audit", str(ATTEMPT))[0], 2)
@@ -201,6 +317,19 @@ class LiveCommandTests(unittest.TestCase):
         for text in ("ready", "printing", "sample/current.gcode", "25.0%", "3712.5 s", "2.0 m",
                      "220.0 °C", "60.0 °C", "212.5 °C", "58.2 °C", "95.0%", "102.0%"):
             self.assertIn(text, output)
+
+    def test_status_displays_selected_loaded_refill_and_backup_slots(self):
+        box = FakeBox()
+        box.status.update(LIVE)
+        box.variables.update(value_t0="slot1", auto_reload_detect=1, qidi_tools_backup_slots=["slot0"])
+        with patch.object(qidi, "Printer", return_value=box), patch.object(qidi, "run_tool", return_value=0):
+            code, output, error = invoke("status")
+        self.assertEqual((code, error, box.scripts), (0, "", []))
+        self.assertRegex(output, r"Auto-refill +ON")
+        self.assertRegex(output, r"Box active +Slot 2 \(slot1\) via T0")
+        self.assertRegex(output, r"Box loaded +Slot 1 \(slot0\)")
+        self.assertRegex(output, r"Backup slots +Slot 1 \(slot0\)")
+        self.assertRegex(output, r"Backup prefs +Slot 1 \(slot0\)")
 
     @patch.object(qidi, "Printer")
     def test_tune_sends_requested_overrides_and_reads_back(self, printer):
@@ -276,6 +405,254 @@ class LiveCommandTests(unittest.TestCase):
             code, _, error = invoke("ping")
             self.assertEqual(code, 1)
             self.assertIn(detail, error)
+
+
+class BoxCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.box = FakeBox()
+        self.printer = self.enterContext(patch.object(qidi, "Printer", return_value=self.box))
+
+    def test_slot_reads_selected_and_loaded_without_writing(self):
+        self.box.variables["value_t0"] = "slot1"
+        code, output, error = invoke("slot")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("slot1", output)
+        self.assertIn("slot0", output)
+        self.assertFalse(self.box.scripts)
+
+    def test_slot_metadata_routes_t0_without_changing_loaded_spool(self):
+        code, _, error = invoke("slot", "2")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(self.box.scripts, ['SAVE_VARIABLE VARIABLE=value_t0 VALUE="\'slot1\'"'])
+        self.assertEqual(self.box.variables["value_t0"], "slot1")
+        self.assertEqual(self.box.variables["last_load_slot"], "slot0")
+        self.assertEqual(self.box.variables["slot_sync"], "slot-1")
+        self.assertEqual(self.box.slots["last_loaded"], "slot0")
+
+    def test_slot_accepts_physical_numbers_beyond_first_box(self):
+        self.box = FakeBox(box_count=2)
+        self.printer.return_value = self.box
+        code, _, error = invoke("slot", "6")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(self.box.scripts, ['SAVE_VARIABLE VARIABLE=value_t0 VALUE="\'slot5\'"'])
+
+    def test_slot_load_routes_numbered_tool_before_explicit_load(self):
+        code, _, error = invoke("slot", "2", "--load")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual([script for script in self.box.scripts if not script.startswith("SAVE_VARIABLE")], ["T1"])
+        expected_route = 'SAVE_VARIABLE VARIABLE=value_t1 VALUE="\'slot1\'"'
+        self.assertLess(self.box.scripts.index(expected_route), self.box.scripts.index("T1"))
+        self.assertEqual(self.box.variables["value_t0"], "slot1")
+        self.assertEqual(self.box.slots["last_loaded"], "slot1")
+        self.assertFalse(any("VARIABLE=last_load_slot" in script or "VARIABLE=slot_sync" in script
+                             for script in self.box.scripts))
+
+    def test_load_never_runs_when_tool_mapping_readback_does_not_match(self):
+        self.box.ignore_writes.add("value_t1")
+        code, _, error = invoke("slot", "2", "--load")
+        self.assertNotEqual(code, 0)
+        self.assertIn("confirm", error.lower())
+        self.assertNotIn("T1", self.box.scripts)
+
+    def test_load_fails_when_live_loaded_slot_does_not_match(self):
+        self.box.confirm_load = False
+        self.box.variables["last_load_slot"] = "slot1"
+        code, _, error = invoke("slot", "2", "--load")
+        self.assertNotEqual(code, 0)
+        self.assertIn("confirm", error.lower())
+        self.assertEqual(self.box.scripts.count("T1"), 1)
+        self.assertEqual(self.box.slots["last_loaded"], "slot0")
+
+    def test_slot_changes_fail_while_printing_without_writing(self):
+        self.box.status["print_stats"]["state"] = "printing"
+        self.box.status["virtual_sdcard"]["is_active"] = True
+        for flags in ((), ("--load",)):
+            with self.subTest(flags=flags):
+                code, _, error = invoke("slot", "2", *flags)
+                self.assertNotEqual(code, 0)
+                self.assertTrue(error)
+        self.assertFalse(self.box.scripts)
+
+    def test_box_operation_error_blocks_changes_without_writing(self):
+        self.box.status["multi_color_controller"]["operation"]["error"] = 7
+        for arguments in (("slot", "2"), ("slot", "2", "--load"), ("backup", "2"), ("refill", "on")):
+            with self.subTest(arguments=arguments):
+                code, _, error = invoke(*arguments)
+                self.assertNotEqual(code, 0)
+                self.assertIn("Box", error)
+        self.assertFalse(self.box.scripts)
+
+    def test_slot_rejects_out_of_range_physical_slot_without_gcode(self):
+        code, _, error = invoke("slot", "5")
+        self.assertNotEqual(code, 0)
+        self.assertIn("slot", error.lower())
+        self.assertFalse(self.box.scripts)
+
+    def test_slot_rejects_a_disconnected_box_without_gcode(self):
+        self.box.status["multi_color_controller"]["hardware"]["connected"] = False
+        for arguments in (("slot",), ("slot", "2", "--load")):
+            with self.subTest(arguments=arguments):
+                code, _, error = invoke(*arguments)
+                self.assertNotEqual(code, 0)
+                self.assertIn("Box", error)
+        self.assertFalse(self.box.scripts)
+
+    def test_backup_discovery_uses_only_inserted_matching_spools(self):
+        code, output, error = invoke("backup")
+        self.assertEqual((code, error), (0, ""))
+        matching = "\n".join(line for line in output.splitlines()
+                             if "matching" in line.lower() or "backup slots" in line.lower())
+        self.assertIn("slot1", matching)
+        self.assertNotIn("slot2", matching)  # Different vendor despite the same filament/color.
+        self.assertNotIn("slot3", matching)  # Same identity but the spool is absent.
+        self.assertFalse(self.box.scripts)
+
+    def test_backup_discovery_excludes_material_fingerprints_that_disagree(self):
+        changes = (("live", "vendor", "Other"), ("saved", "vendor_slot1", 9))
+        for source, field, value in changes:
+            with self.subTest(source=source):
+                box = FakeBox()
+                self.printer.return_value = box
+                metadata = box.slots["materials"]["slot1"] if source == "live" else box.variables
+                metadata[field] = value
+                code, output, error = invoke("backup")
+                self.assertEqual((code, error), (0, ""))
+                self.assertNotIn("slot1", output)
+                self.assertNotEqual(invoke("backup", "2")[0], 0)
+                self.assertFalse(box.scripts)
+
+    def test_backup_discovery_falls_back_to_saved_identity_when_live_metadata_is_incomplete(self):
+        del self.box.slots["materials"]["slot1"]["vendor"]
+
+        code, output, error = invoke("backup")
+
+        self.assertEqual((code, error), (0, ""))
+        self.assertRegex(output, r"Backup slots +Slot 2 \(slot1\)")
+        self.assertFalse(self.box.scripts)
+
+    def test_backup_discovery_uses_known_conflicts_in_partial_live_metadata(self):
+        metadata = self.box.slots["materials"]["slot1"]
+        del metadata["vendor"]
+        metadata["color"] = "#FFFFFF"
+
+        code, output, error = invoke("backup")
+
+        self.assertEqual((code, error), (0, ""))
+        self.assertNotIn("slot1", output)
+        self.assertNotEqual(invoke("backup", "2")[0], 0)
+        self.assertFalse(self.box.scripts)
+
+    def test_inserted_slot_is_unconfirmed_when_box_and_runout_sensor_disagree(self):
+        self.box.status["box_stepper slot1"] = {"runout_button": True}
+        self.assertEqual(self.box.slots["states"]["slot1"], 1)
+        for arguments in (("slot", "2"), ("slot", "2", "--load"), ("backup", "2")):
+            with self.subTest(arguments=arguments):
+                code, _, error = invoke(*arguments)
+                self.assertNotEqual(code, 0)
+                self.assertIn("Slot 2", error)
+        self.assertFalse(self.box.scripts)
+
+    def test_runout_sensor_verifies_insertion_when_controller_state_is_missing(self):
+        del self.box.slots["states"]["slot1"]
+        sensor = self.box.status["box_stepper slot1"] = {"runout_button": True}
+        self.assertNotEqual(invoke("slot", "2")[0], 0)
+        self.assertFalse(self.box.scripts)
+
+        sensor["runout_button"] = False
+        self.assertEqual(invoke("slot", "2")[0], 0)
+        self.assertEqual(self.box.variables["value_t0"], "slot1")
+
+    def test_backup_saves_and_clears_workflow_slots_without_loading(self):
+        self.assertEqual(invoke("backup", "2")[0], 0)
+        self.assertEqual(self.box.variables["qidi_tools_backup_slots"], ["slot1"])
+        self.assertEqual(invoke("backup", "--clear")[0], 0)
+        self.assertFalse(self.box.variables["qidi_tools_backup_slots"])
+        self.assertEqual(len(self.box.scripts), 2)
+        for command in self.box.scripts:
+            self.assertTrue(command.startswith("SAVE_VARIABLE VARIABLE=qidi_tools_backup_slots "))
+
+    def test_backup_refuses_active_mismatched_and_empty_slots_without_gcode(self):
+        for slot in ("1", "3", "4"):
+            with self.subTest(slot=slot):
+                code, _, error = invoke("backup", slot)
+                self.assertNotEqual(code, 0)
+                self.assertIn("slot", error.lower())
+        self.assertFalse(self.box.scripts)
+
+    def test_refill_status_and_toggle_verify_saved_state(self):
+        code, output, error = invoke("refill")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("OFF", output)
+        self.assertFalse(self.box.scripts)
+
+        for target, expected in (("on", 1), ("off", 0)):
+            with self.subTest(target=target):
+                code, output, error = invoke("refill", target)
+                self.assertEqual((code, error), (0, ""))
+                self.assertIn(target.upper(), output)
+                self.assertEqual(self.box.variables["auto_reload_detect"], expected)
+        self.assertEqual(len(self.box.scripts), 2)
+        self.assertTrue(all(script.startswith("SAVE_VARIABLE VARIABLE=auto_reload_detect ")
+                            for script in self.box.scripts))
+
+    def test_refill_fails_if_saved_state_cannot_be_confirmed(self):
+        self.box.ignore_writes.add("auto_reload_detect")
+        code, _, error = invoke("refill", "on")
+        self.assertNotEqual(code, 0)
+        self.assertIn("confirm", error.lower())
+        self.assertEqual(self.box.variables["auto_reload_detect"], 0)
+
+
+class BoxPreflightTests(unittest.TestCase):
+    def test_all_requirements_confirm_the_route_and_match_without_gcode(self):
+        box = FakeBox()
+        box.variables.update(value_t0="slot1", auto_reload_detect=1, qidi_tools_backup_slots=["slot0"])
+
+        require_box_preflight(box, BoxRequirements(slot=2, backups=(1,), refill=True))
+
+        self.assertFalse(box.scripts)
+        self.assertEqual(box.slots["last_loaded"], "slot0")
+
+    def test_fails_when_required_route_is_unconfirmed_or_wrong(self):
+        for route in ("", "slot0"):
+            with self.subTest(route=route):
+                box = FakeBox()
+                box.variables["value_t0"] = route
+                with self.assertRaisesRegex(qidi.JobError, "QIDI Box preflight failed.*T0 route"):
+                    require_box_preflight(box, BoxRequirements(slot=2))
+                self.assertFalse(box.scripts)
+
+    def test_refill_does_not_use_loaded_box_spool_for_external_or_invalid_t0(self):
+        box = FakeBox()
+        box.variables["auto_reload_detect"] = 1
+        for route in ("slot16", "slot9", "invalid"):
+            with self.subTest(route=route):
+                box.variables["value_t0"] = route
+                self.assertEqual(box.slots["last_loaded"], "slot0")
+                with self.assertRaisesRegex(qidi.JobError, "QIDI Box preflight failed.*active Box slot"):
+                    require_box_preflight(box, BoxRequirements(refill=True))
+        self.assertFalse(box.scripts)
+
+    def test_fails_when_required_backup_is_wrong_or_uninserted(self):
+        box = FakeBox()
+        for required in (3, 4):
+            with self.subTest(required=required):
+                with self.assertRaisesRegex(qidi.JobError, "QIDI Box preflight failed.*Slot"):
+                    require_box_preflight(box, BoxRequirements(backups=(required,)))
+        self.assertFalse(box.scripts)
+
+    def test_refill_requires_explicit_on_and_an_eligible_configured_slot(self):
+        box = FakeBox()
+        for setting in (0, None, "on"):
+            with self.subTest(setting=setting):
+                box.variables["auto_reload_detect"] = setting
+                with self.assertRaisesRegex(qidi.JobError, "Auto-Refill.*ON"):
+                    require_box_preflight(box, BoxRequirements(refill=True))
+
+        box.variables.update(auto_reload_detect=1, qidi_tools_backup_slots=["slot2"])
+        with self.assertRaisesRegex(qidi.JobError, "No eligible inserted backup"):
+            require_box_preflight(box, BoxRequirements(refill=True))
+        self.assertFalse(box.scripts)
 
 
 class HistoryTests(unittest.TestCase):

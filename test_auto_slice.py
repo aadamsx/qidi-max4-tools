@@ -1,20 +1,21 @@
 """Offline regression tests for the audit and gated slicing CLI."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import math
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
 import audit_gcode
 import auto_slice
+import print_max4
+from qidi_box import BoxRequirements
 
 
-PROJECTS = Path(__file__).resolve().parents[1] / "projects"
 WARNING = "Error: Potentially lost branch!, critical: 1\n"
 
 
@@ -82,9 +83,11 @@ def write_slice(run, gcode, stdout="", stderr="", process=None):
 
 class OfflineTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix=".test-auto-slice-", dir=PROJECTS)
-        self.addCleanup(self.temp.cleanup)
-        self.project = Path(self.temp.name)
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="qidi-auto-slice-test-"))).resolve()
+        self.project = workspace / "projects" / "sample"
+        self.project.mkdir(parents=True)
+        self.enterContext(patch.object(auto_slice, "WORKSPACE", workspace))
+        self.enterContext(patch.object(print_max4, "WORKSPACE", workspace))
 
     def run_fixture(self, gcode, stdout="", stderr=""):
         run = Path(tempfile.mkdtemp(prefix="fixture-run-", dir=self.project))
@@ -209,6 +212,15 @@ class OfflineTests(unittest.TestCase):
             printer.return_value.start.assert_not_called()
 
             printer.reset_mock()
+            with patch.object(print_max4, "require_box_preflight") as preflight:
+                self.assertEqual(auto_slice.main([
+                    "--upload-only", str(winner), "--require-slot", "3",
+                ]), 0)
+            preflight.assert_called_once_with(printer.return_value, BoxRequirements(slot=3))
+            printer.return_value.upload.assert_called_once()
+            printer.return_value.start.assert_not_called()
+
+            printer.reset_mock()
             with patch.object(auto_slice, "audit_run", return_value={
                 "max_unsupported_gap_mm": 15.00001, "lost_branch_warnings": 3,
             }) as audit:
@@ -226,6 +238,110 @@ class OfflineTests(unittest.TestCase):
                         auto_slice.upload_accepted(winner)
                     printer.assert_not_called()
                     path.write_bytes(original)
+
+    def test_slice_and_start_pass_box_requirements_to_transfer(self):
+        config = self.config_fixture()
+
+        def fake_slice(inputs, bed_type, presets, run, *, arrange):
+            settings = json.loads(presets["process"].read_text())
+            return write_slice(run, make_gcode(1.0), process=settings)
+
+        with (
+            redirect_stdout(StringIO()),
+            patch.object(auto_slice, "slice_plate", side_effect=fake_slice),
+            patch.object(auto_slice, "Printer") as printer,
+            patch.object(auto_slice, "transfer_job") as transfer,
+        ):
+            code = auto_slice.main([
+                "--config", str(config), "--print", "--require-slot", "3",
+                "--require-backup", "2", "--require-refill",
+            ])
+        self.assertEqual(code, 0)
+        transfer.assert_called_once()
+        self.assertIs(transfer.call_args.args[0], printer.return_value)
+        self.assertTrue(transfer.call_args.kwargs["start"])
+        self.assertEqual(
+            transfer.call_args.kwargs["requirements"],
+            BoxRequirements(slot=3, backups=(2,), refill=True),
+        )
+
+    def test_legacy_upload_checks_box_before_sending_gcode(self):
+        config = self.config_fixture()
+        gcode = self.project / "fixture.gcode"
+        gcode.write_text(make_gcode(1.0), encoding="utf-8")
+        errors = StringIO()
+        with (
+            redirect_stdout(StringIO()),
+            redirect_stderr(errors),
+            patch.object(print_max4, "Printer") as printer,
+            patch.object(print_max4, "require_box_preflight", side_effect=print_max4.JobError("Backup missing")) as gate,
+        ):
+            code = print_max4.main(["--config", str(config), "--require-backup", "2", str(gcode)])
+        self.assertEqual(code, 1)
+        self.assertIn("Backup missing", errors.getvalue())
+        gate.assert_called_once_with(printer.return_value, BoxRequirements(backups=(2,)))
+        printer.return_value.upload.assert_not_called()
+        printer.return_value.start.assert_not_called()
+
+    def test_local_only_options_reject_box_preflight_before_opening_recipe(self):
+        for runner, mode in ((auto_slice, []), (print_max4, ["--slice-only"])):
+            errors = StringIO()
+            with (
+                self.subTest(runner=runner.__name__),
+                redirect_stderr(errors),
+                patch.object(runner, "require_file") as file,
+                patch.object(runner, "Printer") as printer,
+            ):
+                code = runner.main(["--config", "missing.toml", "--require-slot", "1", *mode])
+                self.assertEqual(code, 1)
+                self.assertIn("QIDI Box preflight options", errors.getvalue())
+                file.assert_not_called()
+                printer.assert_not_called()
+
+    def test_transfer_rechecks_box_after_upload_and_before_start(self):
+        name = "synthetic.gcode"
+        source = self.project / name
+        requirements = BoxRequirements(slot=2, refill=True)
+        ready = {"status": {
+            "webhooks": {"state": "ready"},
+            "print_stats": {"state": "standby"},
+            "virtual_sdcard": {"is_active": False},
+        }}
+        for recent_error in (None, print_max4.JobError("Backup became unavailable")):
+            with self.subTest(recent_error=recent_error):
+                calls = Mock()
+                printer = print_max4.Printer.__new__(print_max4.Printer)
+                printer.run = self.project
+                printer.call = calls.moonraker
+                printer.upload = calls.upload
+                printer.verify_upload = calls.verify
+                calls.moonraker.side_effect = [
+                    {}, ready, {"ok": True},
+                    {"status": {"print_stats": {"filename": name, "state": "printing"}}},
+                ]
+                calls.preflight.side_effect = [None, recent_error]
+
+                with redirect_stdout(StringIO()), patch.object(print_max4, "require_box_preflight", calls.preflight):
+                    if recent_error is None:
+                        print_max4.transfer_job(printer, source, name, start=True, requirements=requirements)
+                    else:
+                        with self.assertRaisesRegex(print_max4.JobError, "Backup became unavailable"):
+                            print_max4.transfer_job(printer, source, name, start=True, requirements=requirements)
+
+                expected = [
+                    call.moonraker("moonraker_server_info", {}, "moonraker-info", timeout=15),
+                    call.preflight(printer, requirements),
+                    call.upload(source, name),
+                    call.verify(source, name),
+                    call.moonraker("moonraker_objects_query", print_max4.STATUS_OBJECTS, "pre-start-status", timeout=15),
+                    call.preflight(printer, requirements),
+                ]
+                if recent_error is None:
+                    expected.extend((
+                        call.moonraker("moonraker_print_start", {"filename": name}, "start-response", timeout=45),
+                        call.moonraker("moonraker_objects_query", print_max4.STATUS_OBJECTS, "start-status-1", timeout=8),
+                    ))
+                self.assertEqual(calls.mock_calls, expected)
 
     def test_exhausted_ladder_reaches_normal_snug_and_keeps_all_attempts(self):
         config = self.config_fixture()
