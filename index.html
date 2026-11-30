@@ -2585,18 +2585,55 @@ Recent Klipper console messages
   ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_objects test_printer_mcp)</code></pre></div>
 <h4 id="example-qidi-recover-excluded"><code>qidi recover-excluded</code></h4>
 <p>Use the original local Orca 3MF for the print that had parts excluded. The command reads the current job’s Klipper exclusions or the latest Moonraker job record and matches the reported labels to that plate. It centers the recovered group at X=195 and Y=195&nbsp;mm, with its lowest point at Z=0. By default it writes <code>&lt;source-stem&gt;-excluded.3mf</code> beside the input. Use <code>--out</code> to choose a fresh path.</p>
-<div class="snippet"><div class="snippet-bar"><span>Write a recovery plate from the original 3MF</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi recover-excluded --3mf '/path/to/original-plate.3mf' \
-  --out '/path/to/recovery-plate.3mf'</code></pre></div>
+<h5 id="qidi-recovery-create">1. Write the recovery plate</h5>
+<p>Replace the example paths and use the same iTerm session for each step. The offline demo uses two synthetic bracket stand-ins and a mocked exclusion for the right bracket. OrcaSlicer 2.5.3 sliced the recovered plate locally. The output below shortens the temporary paths.</p>
+<div class="snippet"><div class="snippet-bar"><span>Write a recovery plate from the original 3MF</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>recovery_dir='/path/to/your/project'
+qidi recover-excluded --3mf '/path/to/original-plate.3mf' \
+  --out "$recovery_dir/brackets-recovery.3mf"</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Actual offline recovery output</span></div><pre tabindex="0"><code id="qidi-recover-excluded-output">Job 'brackets-demo.gcode' (active print)
-Recovered 1 object(s): 'RIGHT_BRACKET_ID_1_COPY_0'
-Centered on the Max4 bed at Z=0; span 20.00 × 12.00 × 5.00 mm.
-Recovery plate brackets-recovery.3mf</code></pre></div>
+Recovered 1 object(s): 'RIGHT_BRACKET.STL_ID_1_COPY_0'
+Centered on the Max4 bed at Z=0; span 16.00 × 7.00 × 4.00 mm.
+Recovery plate …/brackets-recovery.3mf</code></pre></div>
 <p>Stock Moonraker’s history schema has no standard excluded-object field. Klipper can retain the list from the last print until its object state resets. Recover while that state is available, or use a history entry that recorded the exclusions. <a href="https://moonraker.readthedocs.io/en/latest/external_api/history/">Moonraker job history schema</a> · <a href="https://www.klipper3d.org/Exclude_Object.html#status-information">Klipper object status lifetime</a>.</p>
-<p>Recovery exports geometry. Your recipe supplies the machine, process, filament, and build plate presets. Review those presets and reapply any needed painting or per-object settings in Orca. Recovery stops when a label is ambiguous, the input contains multiple populated plates, or a selected object uses unsupported modifiers.</p>
-<p>In a copy of the original job TOML, set <code>source_files = ["recovery-plate.3mf"]</code> if the new plate is beside the TOML. Slice locally, then inspect the accepted tier in Orca before uploading.</p>
-<div class="snippet"><div class="snippet-bar"><span>Slice the recovery plate locally with the copied recipe</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --config '/path/to/your/project/recovery.toml'</code></pre></div>
-<div class="snippet"><div class="snippet-bar"><span>Review the accepted recovery tier</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi preview '/path/to/accepted-recovery-tier' --orca</code></pre></div>
-<div class="snippet"><div class="snippet-bar"><span>Upload after reviewing the recovery tier</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload '/path/to/accepted-recovery-tier'</code></pre></div>
+<p>Recovery exports geometry. Review the machine, process, filament, and build plate settings and reapply any needed painting or per-object settings in Orca. Recovery stops when a label is ambiguous, the input contains multiple populated plates, or a selected object uses unsupported modifiers.</p>
+<h5 id="qidi-recovery-slice">2. Slice the recovered plate locally</h5>
+<p>Copy the original job TOML to <code>recovery.toml</code> beside the new 3MF in your QIDI project. Keep its preset and bed settings and replace the source entry with this line.</p>
+<div class="snippet"><div class="snippet-bar"><span>Source entry for recovery.toml</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>source_files = ["brackets-recovery.3mf"]</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Slice the recovery plate locally</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slice --config "$recovery_dir/recovery.toml"</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline slice output excerpt</span></div><pre tabindex="0"><code id="qidi-recovery-slice-output">Run folder …/print-runs/auto-j1s03i94
+Tier 0 base_organic
+Slicing with Orca
+  Auditing overhang paths and Orca logs.
+  Accepted | gap 0.0000 mm | warnings 0
+Plate preview …/print-runs/auto-j1s03i94/tier-0-base_organic/sliced/preview.3mf
+Local G-code …/print-runs/auto-j1s03i94/tier-0-base_organic/sliced/plate_1.gcode</code></pre></div>
+<h5 id="qidi-recovery-preview">3. Preview and verify the recovered object</h5>
+<p>Set <code>recovery_tier</code> to the accepted <code>tier-*</code> folder from the <code>Plate preview</code> line, two levels above <code>preview.3mf</code>. Open that exact slice in Orca. The object list in Prepare should contain only the recovered parts. Use Preview to inspect their first layer and toolpaths, or open the saved <code>sliced/plate_1.gcode</code> if Orca opens the 3MF in Prepare.</p>
+<div class="snippet"><div class="snippet-bar"><span>Open the accepted recovery preview in Orca</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>recovery_tier='/path/to/accepted-recovery-tier'
+qidi preview "$recovery_tier" --orca</code></pre></div>
+<p>To confirm the object list in the terminal, set <code>original_preview</code> to the original job’s saved sliced <code>preview.3mf</code>. This reads the sliced object names from both preview archives. For the offline demo, the preview command selected the generated 3MF with the desktop launch mocked.</p>
+<div class="snippet"><div class="snippet-bar"><span>Compare the original and recovery preview object lists</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>original_preview='/path/to/original-tier/sliced/preview.3mf'
+/opt/homebrew/bin/python3 -B - "$original_preview" "$recovery_tier/sliced/preview.3mf" &lt;&lt;'PY'
+import sys
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+for title, path in zip(("Original", "Recovery"), sys.argv[1:], strict=True):
+    with ZipFile(path) as archive:
+        data = ET.fromstring(archive.read("Metadata/slice_info.config"))
+    labels = [obj.attrib["name"] for obj in data.findall("plate/object")
+              if obj.get("skipped") == "false"]
+    print(f"{title} sliced objects ({len(labels)})")
+    for label in labels:
+        print(f"  {label}")
+PY</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual object lists from the offline Orca previews</span></div><pre tabindex="0"><code id="qidi-recovery-preview-output">Original sliced objects (2)
+  LEFT_BRACKET.stl_id_0_copy_0
+  RIGHT_BRACKET.stl_id_1_copy_0
+Recovery sliced objects (1)
+  RIGHT_BRACKET.STL_ID_1_COPY_0_id_0_copy_0</code></pre></div>
+<p>The original slice contains both brackets. The recovery slice contains only <code>RIGHT_BRACKET</code>, the excluded object. Orca appends a fresh instance suffix when it slices the recovery plate.</p>
+<div class="snippet"><div class="snippet-bar"><span>Upload after reviewing the recovery tier</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload "$recovery_tier"</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Run the chamber, watch and recovery tests offline</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_chamber test_qidi_watch test_qidi_recover)</code></pre></div>
 <h3 id="standalone-examples">Standalone scripts</h3>
