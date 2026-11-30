@@ -93,6 +93,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
 <li><a href="#qidi-runout-recovery">Recover from filament runout</a></li>
+<li><a href="#qidi-runout-troubleshooting">Troubleshoot reload and resume</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#cli-help">Command-line help</a></li>
 <li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
@@ -943,7 +944,7 @@ Slot 2 (slot1)  inserted | intake detected | filament path clear | runout button
 <div class="snippet"><div class="snippet-bar"><span>Reload from physical slot 2</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi reload --slot 2</code></pre></div>
 <p>Use the physical slot number printed by <code>qidi box</code>. The example uses the job’s saved 215&nbsp;°C target. If no target can be recovered, add <code>--temp</code> with the job’s known nozzle temperature. If reload times out or reports a mismatch, inspect the feed path and read the Box again before deciding whether to retry.</p>
 <div class="snippet"><div class="snippet-bar"><span>Offline reload output</span></div><pre tabindex="0"><code id="runout-reload-output">Verified reload from Slot 2 (slot1). The print is still paused.</code></pre></div>
-<h5>3. Verify the loaded slot and toolhead</h5>
+<h5 id="qidi-runout-verify-load">3. Verify the loaded slot and toolhead</h5>
 <div class="snippet"><div class="snippet-bar"><span>Read back the paused job and loaded filament</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
 <p>Check that <code>loaded_slot</code> is the intended physical slot, <code>loaded_confirmed</code> and <code>toolhead_filament_detected</code> are true, and the same print is still paused. Check that the Box operation has settled and its queue is clear. Inspect the printer if these readings disagree.</p>
 <div class="snippet"><div class="snippet-bar"><span>Offline JSON excerpt</span></div><pre tabindex="0"><code id="runout-readback-output">  &quot;loaded_confirmed&quot;: true,
@@ -963,7 +964,7 @@ Slot 2 (slot1)  inserted | intake detected | filament path clear | runout button
   &quot;toolhead_filament_detected&quot;: true</code></pre></div>
 <h5>4. Resume and confirm the same job is printing</h5>
 <div class="snippet"><div class="snippet-bar"><span>Resume at the current or saved nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
-<p>Allow the resume macro time to finish. Wait for <code>Confirmed printing</code> with the same filename, then check extrusion at the printer. If the job re-pauses or resume remains unconfirmed, read the console messages and run <code>qidi status</code> before trying again.</p>
+<p>Allow the resume macro time to finish. Wait for <code>Confirmed printing</code> with the same filename, then check extrusion at the printer. If reload goes unconfirmed or the job pauses again, follow the <a href="#qidi-runout-troubleshooting">runout troubleshooting steps</a> before trying again.</p>
 <p>In this offline test, the resume request times out while the macro runs. The CLI polls until it sees two consecutive <code>printing</code> readings for the same job.</p>
 <div class="snippet"><div class="snippet-bar"><span>Offline resume output</span></div><pre tabindex="0"><code id="runout-resume-output">Requesting resume for runout-demo.gcode.
 Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
@@ -1163,6 +1164,37 @@ Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
 </details>
 <div class="snippet"><div class="snippet-bar"><span>Rerun the walkthrough test with mocked printer calls</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
   ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_runout)</code></pre></div>
+<h4 id="qidi-runout-troubleshooting">If reload fails or resume pauses again</h4>
+<p>After an error or timeout, read the current state before sending another reload or resume. These checks leave the paused job in place. Both offline examples exit with status <code>1</code> and show the CLI’s actual output against mocked Box sensors and console responses. If <code>qidi</code> is unavailable, set up the <a href="#qidi-cli">QIDI command-line alias</a> first.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the active job, temperatures, and filament sensors</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status
+qidi box --json</code></pre></div>
+<p>Check the same filename and its current state in <code>qidi status</code>. In the Box JSON, check the intended slot’s <code>intake_inserted</code>, <code>filament_inserted</code>, and <code>runout_button</code>, then compare <code>loaded_slot</code>, <code>loaded_confirmed</code>, and <code>toolhead_filament_detected</code>. <code>null</code> means the sensor reading is unavailable. Check <code>task.current_step</code>, <code>task.current_queue</code>, warnings, and <code>observed.multi_color_controller.operation.operate_state</code> for work still in progress.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the last 20 Klipper console entries</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  moonraker_gcode_store '{"count": 20}'</code></pre></div>
+<p>Look for responses from the latest attempt. The Moonraker cache also includes earlier commands and responses, so check each entry’s <code>time</code> before attributing an error to this attempt. <a href="https://moonraker.readthedocs.io/en/latest/external_api/server/#request-cached-gcode-responses">Moonraker console history</a>.</p>
+<h5>Reload did not verify a complete feed</h5>
+<div class="snippet"><div class="snippet-bar"><span>Offline <code>qidi reload --slot 2</code> error</span></div><pre tabindex="0"><code id="runout-reload-error-output">Reload from Slot 2 (slot1) could not be confirmed.
+Observed physical loaded slot=1, toolhead filament_detected=False, slot filament-path sensor=True, task flow_id=None, multi_color_controller.operation.operate_state=0.
+  webhooks.state = &quot;ready&quot;
+  print_stats.state = &quot;paused&quot;
+  virtual_sdcard.is_active = false
+  print_stats_manager.main_status = &quot;pausing&quot;
+  multi_color_controller.hardware.connected = true
+  multi_color_controller.hardware.box_count = 1
+  multi_color_controller.system.ready = true
+  multi_color_controller.operation.operate_state = 0
+  multi_color_controller.task.current_step = &quot;BOX_IDLE&quot;
+  multi_color_controller.task.current_queue = []
+  multi_color_controller.task.is_paused = false
+Check the physical feed and run qidi box --json before retrying.</code></pre></div>
+<p>Slot 2 detects filament downstream while the toolhead sensor is clear and the controller still reports slot 1 as loaded. Leave the job paused and check that the spool turns freely and filament can travel through the Box outlet and PTFE tube. Resolve any Box warning and let an active feed finish. Retry only if the same job is still paused, the Box is idle, and the replacement is staged at its intake. If the feed completes after a timeout, confirm it with the <a href="#qidi-runout-verify-load">loaded-slot check</a> before moving on to resume.</p>
+<h5>Resume started and the job paused again</h5>
+<div class="snippet"><div class="snippet-bar"><span>Offline <code>qidi resume</code> output</span></div><pre tabindex="0"><code id="runout-resume-error-output">Requesting resume for runout-demo.gcode.
+The print paused again during resume.
+Recent Klipper console messages
+  // Filament runout detected
+  // Please load filament</code></pre></div>
+<p>Here the controller still reports slot 2 as loaded, but the toolhead sensor went clear and the console reported runout. Check the physical feed and complete a verified paused reload if needed. Once the same job is paused, the Box is idle, and the fault is cleared, retry <code>qidi resume</code> and wait for <code>Confirmed printing</code>. If the same job is already printing, check extrusion. If the filename changed or the job ended, stop this recovery sequence.</p>
 <h4 id="example-qidi-cancel"><code>qidi cancel</code></h4>
 <p>Use only after you’ve decided to end the active job. Replace <code>EXACT_FILENAME.gcode</code> with the full filename shown by <code>qidi status</code>. The command checks the name against the active job before cancelling it.</p>
 <div class="snippet"><div class="snippet-bar"><span>Cancel the named job</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi cancel --yes --filename 'EXACT_FILENAME.gcode'</code></pre></div>
