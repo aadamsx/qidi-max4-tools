@@ -1,4 +1,4 @@
-"""Offline coverage for the Box diagnostic and existing MCP dispatch."""
+"""Offline coverage for guarded printer shortcuts and MCP dispatch."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -91,6 +91,52 @@ class PrinterMcpCliTests(unittest.TestCase):
                 self.assertEqual((code, output), (2, ""))
                 self.assertIn("box does not accept MCP arguments", errors)
 
+        qidi_main.assert_not_called()
+        popen.assert_not_called()
+
+    @patch("subprocess.Popen")
+    @patch("qidi.main")
+    def test_object_shortcuts_use_guarded_cli_json_and_exit_status(self, qidi_main, popen):
+        def report(_args):
+            print('{"objects": []}')
+            return 1
+
+        qidi_main.side_effect = report
+        cases = (
+            (("objects",), ["objects", "--json"]),
+            (("objects", "{}"), ["objects", "--json"]),
+            (("exclude", '{"list":true}'), ["exclude", "--json", "--list"]),
+            (("exclude", '{"target":2}'), ["exclude", "--json", "--index", "2"]),
+            (("exclude", '{"target":"2"}'), ["exclude", "--json", "--name=2"]),
+            (("exclude", '{"target":"Part_01"}'), ["exclude", "--json", "--name=Part_01"]),
+            (("exclude", '{"target":"--list"}'), ["exclude", "--json", "--name=--list"]),
+        )
+        for arguments, expected in cases:
+            with self.subTest(arguments=arguments):
+                qidi_main.reset_mock()
+                self.assertEqual(invoke(*arguments), (1, '{"objects": []}\n', ""))
+                qidi_main.assert_called_once_with(expected)
+        popen.assert_not_called()
+
+    @patch("subprocess.Popen")
+    @patch("qidi.main")
+    def test_object_shortcuts_reject_bad_arguments_before_dispatch(self, qidi_main, popen):
+        cases = (
+            (("objects", '{"unexpected":true}'), "empty JSON object"),
+            (("objects", '[]'), "empty JSON object"),
+            (("exclude",), "target name or a positive 1-based index"),
+            (("exclude", '{"target":true}'), "target name or a positive 1-based index"),
+            (("exclude", '{"target":0}'), "target name or a positive 1-based index"),
+            (("exclude", '{"target":" "}'), "target name or a positive 1-based index"),
+            (("exclude", '{"list":"true"}'), "boolean list"),
+            (("exclude", '{"list":true,"target":2}'), "cannot be combined"),
+            (("exclude", '{"name":"part"}'), "with target or list"),
+        )
+        for arguments, message in cases:
+            with self.subTest(arguments=arguments):
+                code, output, errors = invoke(*arguments)
+                self.assertEqual((code, output), (2, ""))
+                self.assertIn(message, errors)
         qidi_main.assert_not_called()
         popen.assert_not_called()
 

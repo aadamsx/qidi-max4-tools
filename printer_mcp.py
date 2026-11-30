@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke an enabled Moonraker MCP tool or a guarded QIDI Box workflow."""
+"""Invoke an enabled Moonraker MCP tool or a guarded QIDI printer workflow."""
 import argparse
 import json
 import os
@@ -16,6 +16,9 @@ parser = argparse.ArgumentParser(
         'Examples\n'
         '  python3 printer_mcp.py box\n'
         '  python3 printer_mcp.py reload \'{"slot": 2, "temp": 220}\'\n'
+        '  python3 printer_mcp.py objects\n'
+        '  python3 printer_mcp.py exclude \'{"list": true}\'\n'
+        '  python3 printer_mcp.py exclude \'{"target": 2}\'\n'
         '  python3 printer_mcp.py moonraker_mcp_version\n'
         '  python3 printer_mcp.py moonraker_objects_query --arguments-file /path/to/arguments.json\n'
         'Check printer state before repeating a timed-out hardware command.'
@@ -23,7 +26,7 @@ parser = argparse.ArgumentParser(
     formatter_class=argparse.RawDescriptionHelpFormatter,
 )
 parser.add_argument('tool', metavar='TOOL',
-                    help='Name from the MCP allowlist, box for diagnostics, or reload for a paused Box reload.')
+                    help='Name from the MCP allowlist, or a local workflow (box, reload, objects, exclude).')
 parser.add_argument('arguments', metavar='ARGUMENTS_JSON', nargs='?',
                     help='Tool arguments as a JSON object (default: {}).')
 parser.add_argument('--arguments-file', type=Path, metavar='PATH',
@@ -42,6 +45,34 @@ try:
                            if args.arguments_file else inline_arguments)
 except (ValueError, OSError) as error:
     parser.error(f'Could not read tool arguments. {error}')
+if args.tool == 'objects':
+    if arguments != {}:
+        parser.error('objects accepts only an empty JSON object.')
+    from qidi import main as qidi_main
+
+    sys.exit(qidi_main(['objects', '--json']))
+if args.tool == 'exclude':
+    if not isinstance(arguments, dict) or set(arguments) - {'target', 'list'}:
+        parser.error('exclude accepts only a JSON object with target or list.')
+    list_only = arguments.get('list', False)
+    if type(list_only) is not bool:
+        parser.error('exclude expects a boolean list value.')
+    command = ['exclude', '--json']
+    if list_only:
+        if 'target' in arguments:
+            parser.error('exclude list cannot be combined with a target.')
+        command.append('--list')
+    else:
+        target = arguments.get('target')
+        if type(target) is int and target > 0:
+            command.extend(('--index', str(target)))
+        elif isinstance(target, str) and target.strip():
+            command.append(f'--name={target}')
+        else:
+            parser.error('exclude expects a target name or a positive 1-based index.')
+    from qidi import main as qidi_main
+
+    sys.exit(qidi_main(command))
 if args.tool == 'reload':
     if not isinstance(arguments, dict) or set(arguments) - {'slot', 'temp', 'purge'}:
         parser.error('reload accepts only a JSON object with slot, temp, and purge.')

@@ -120,6 +120,19 @@ def capture_detached_tail():
     return reload_result, blocked_result, cleared_result, printer
 
 
+def capture_detached_tail_retry():
+    """Retry the cleared Box, verify the load, and resume the same offline print."""
+    _, _, _, printer = capture_detached_tail()
+    printer.confirm_load = True
+    printer.after_load = lambda _: None
+    with patch.object(qidi, "Printer", return_value=printer), patch("qidi_resume.time.sleep"):
+        retry_result = invoke("reload", "--slot", "2")
+        reloaded_result = invoke("box", "--json")
+        resume_result = invoke("resume")
+        printing_result = invoke("status", "--json")
+    return retry_result, reloaded_result, resume_result, printing_result, printer
+
+
 class RunoutRecoveryTests(unittest.TestCase):
     def test_detached_tail_error_and_sensor_readback_before_retry(self):
         reload_result, blocked_result, cleared_result, printer = capture_detached_tail()
@@ -152,6 +165,36 @@ class RunoutRecoveryTests(unittest.TestCase):
                 self.assertIs(slots[1]["filament_inserted"], tail_detected)
                 self.assertIs(slots[2]["intake_inserted"], True)
                 self.assertIs(slots[2]["filament_inserted"], False)
+
+    def test_detached_tail_retry_loads_replacement_and_resumes_the_same_print(self):
+        retry, reloaded, resume, printing, printer = capture_detached_tail_retry()
+        self.assertEqual(retry, (0, "Verified reload from Slot 2 (slot1). The print is still paused.\n", ""))
+        self.assertEqual((reloaded[0], reloaded[2]), (0, ""))
+        box = json.loads(reloaded[1])
+        self.assertEqual(box["observed"]["print_stats"], {"filename": "runout-demo.gcode", "state": "paused"})
+        self.assertIs(box["observed"]["virtual_sdcard"]["is_active"], False)
+        self.assertEqual(box["loaded_slot"], 2)
+        self.assertIs(box["loaded_confirmed"], True)
+        self.assertIs(box["toolhead_filament_detected"], True)
+        self.assertEqual(box["task"], {"current_step": "BOX_IDLE", "current_queue": [], "is_paused": False})
+        self.assertEqual(box["observed"]["multi_color_controller"]["operation"]["operate_state"], 0)
+        slots = {slot["physical_slot"]: slot for slot in box["slots"]}
+        self.assertIs(slots[1]["filament_inserted"], False)
+        self.assertIs(slots[2]["filament_inserted"], True)
+
+        self.assertEqual(resume, (
+            0, "Requesting resume for runout-demo.gcode.\n"
+            "Confirmed printing for runout-demo.gcode (nozzle 215 °C).\n", "",
+        ))
+        self.assertEqual((printing[0], printing[2]), (0, ""))
+        status = json.loads(printing[1])
+        self.assertEqual(status["print_stats"], {"filename": "runout-demo.gcode", "state": "printing"})
+        self.assertIs(status["virtual_sdcard"]["is_active"], True)
+        self.assertEqual(status["box"]["loaded_slot"], 2)
+        self.assertIs(status["box"]["toolhead_filament_detected"], True)
+        self.assertEqual(printer.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1", "LOAD_FILAMENT_CONTROL SLOT=1"])
+        self.assertEqual(printer.call_log.count("moonraker_print_resume"), 1)
+        self.assertEqual(printer.resume_phases, ["purging", "printing", "printing"])
 
     def test_cli_checks_sensors_reloads_and_resumes_same_job(self):
         steps, printer = capture_runout()

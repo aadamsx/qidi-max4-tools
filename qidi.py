@@ -20,6 +20,7 @@ from qidi_box import (
     physical_slot, read_box_snapshot, require_backups, require_inserted, save_variable,
     slot_label, slot_name, task_step_name, write_box_and_verify,
 )
+from qidi_objects import exclude_object, read_objects, show_objects
 
 
 TOOLS = WORKSPACE / "tools"
@@ -516,6 +517,26 @@ def control_job(args):
     return run_tool("print_max4.py", args.command, *arguments)
 
 
+def objects_job(args):
+    printer = Printer()
+    snapshot = read_objects(printer)
+    excluded = None
+    if args.command == "exclude" and not args.list_objects:
+        mode = "name" if args.name is not None else "index" if args.index is not None else None
+        target = str(getattr(args, mode)) if mode is not None else args.target
+        excluded, snapshot = exclude_object(printer, snapshot, target, mode=mode)
+    if args.json_output:
+        report = snapshot.report()
+        if excluded is not None:
+            report["excluded"] = excluded
+        print(json.dumps(report, indent=2, sort_keys=True))
+    elif excluded is not None:
+        print(f"Verified exclusion of {excluded!r} from {snapshot.filename!r}.")
+    else:
+        show_objects(snapshot)
+    return 0
+
+
 def reload_job(args):
     from qidi_reload import reload_paused
 
@@ -696,6 +717,18 @@ def build_parser():
                       example_args="--json")
     diagnostics.add_argument("--json", dest="json_output", action="store_true",
                              help="Emit a JSON snapshot, including observed firmware fields and blocking conditions.")
+    objects = add("objects", "List registered Klipper objects in the active or paused print.",
+                  objects_job, example_args="--json")
+    exclude = add("exclude", "Stop printing one registered object and verify the exclusion.",
+                  objects_job, example_args="BRACKET_RIGHT")
+    selection = exclude.add_mutually_exclusive_group(required=True)
+    selection.add_argument("target", nargs="?", metavar="NAME_OR_INDEX",
+                           help="Exact object name or 1-based index from qidi objects.")
+    selection.add_argument("--name", metavar="NAME", help="Select by exact name when the label is also an index.")
+    selection.add_argument("--index", metavar="N", type=positive_int, help="Select the 1-based index explicitly.")
+    selection.add_argument("--list", dest="list_objects", action="store_true", help="List objects without changing the print.")
+    for sub in (objects, exclude):
+        sub.add_argument("--json", dest="json_output", action="store_true", help="Emit the object snapshot as JSON.")
     add("ping", "Check the configured Moonraker /server/info endpoint.", ping_job)
     history = add("history", "Show print history, the current job, and local runs.", history_job,
                   example_args="--limit 5 --files", project=True)
