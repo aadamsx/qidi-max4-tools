@@ -92,6 +92,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#tool-inventory">Tool inventory</a></li>
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
+<li><a href="#qidi-print-objects">Inspect and exclude print objects</a></li>
 <li><a href="#qidi-runout-recovery">Recover from filament runout</a></li>
 <li><a href="#qidi-detached-tail-recovery">Clear a detached filament tail</a></li>
 <li><a href="#qidi-runout-readback-comparison">Compare runout sensor readbacks</a></li>
@@ -374,6 +375,8 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <div class="table-wrap"><table><thead><tr><th scope="col">Command and options</th><th scope="col">Use</th></tr></thead><tbody>
 <tr><td><code>qidi status [--json]</code></td><td>Read the printer, current job, temperatures, live overrides, and QIDI Box status.</td></tr>
 <tr><td><code>qidi box [--json]</code></td><td>Inspect Box slots, filament metadata, backup matches, firmware activity, and blockers for Box changes.</td></tr>
+<tr><td><code>qidi objects [--json]</code></td><td>List the named objects, status, and XY footprints on the active or paused plate.</td></tr>
+<tr><td><code>qidi exclude (NAME_OR_INDEX | --name NAME | --index N | --list) [--json]</code></td><td><a href="#qidi-print-objects">Skip one object in the current print</a> and verify the exclusion. Use <code>--list</code> to inspect the plate.</td></tr>
 <tr><td><code>qidi ping</code></td><td>Check the configured Moonraker endpoint.</td></tr>
 <tr><td><code>qidi history [--project NAME] [--limit N] [--files]</code></td><td>Show print history and local runs. The default limit is 10 entries per list.</td></tr>
 <tr><td><code>qidi slice [--project NAME] [--config PATH] [--print]</code></td><td>Slice and audit one plate. Supply a project or recipe path. An explicit recipe path takes priority. Add <code>--print</code> to use the optional <a href="#qidi-box-preflight">Box preflight checks</a> during upload and start.</td></tr>
@@ -1319,7 +1322,364 @@ Possible detached filament tail or failed BOX_UNLOAD from Slot 1 (slot0): filame
   &quot;toolhead_filament_detected&quot;: false
 }</code></pre></div>
 </details>
-<p>Before retrying, confirm the same job is paused, the virtual SD card is inactive, and Klipper reports <code>webhooks.state</code> as <code>ready</code>. Check that both reported sensors are clear and the replacement intake still detects filament. Wait for an idle Box with an empty queue and resolve any remaining pause, fault, or warning from the Box. The controller can still report slot 1 as last loaded. Top-level <code>ready</code> can remain <code>false</code> because it covers idle-only changes. After retrying, <a href="#qidi-runout-verify-load">verify slot 2 and toolhead filament detection</a> before resuming.</p>
+<p>Before retrying, confirm the same job is paused, the virtual SD card is inactive, and Klipper reports <code>webhooks.state</code> as <code>ready</code>. Check that both reported sensors are clear and the replacement intake still detects filament. Wait for an idle Box with an empty queue and resolve any remaining pause, fault, or warning from the Box. The controller can still report slot 1 as last loaded. Top-level <code>ready</code> can remain <code>false</code> because it covers idle-only changes. Once the readings confirm the cleared state, follow the <a href="#qidi-detached-tail-retry">retry and resume steps</a>.</p>
+<h5 id="qidi-detached-tail-retry">Retry the reload and resume the same print</h5>
+<p>After the stalled rewind clears, run these commands one block at a time. The offline test keeps <code>runout-demo.gcode</code> paused through the successful slot 2 reload and resumes that same file.</p>
+<div class="snippet"><div class="snippet-bar"><span>Retry the reload from physical slot 2</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi reload --slot 2</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline reload output</span></div><pre tabindex="0"><code id="detached-tail-retry-output">Verified reload from Slot 2 (slot1). The print is still paused.</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Verify the replacement reached the toolhead</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
+<p>Before resuming, check the filename and paused state, <code>loaded_slot: 2</code>, <code>loaded_confirmed: true</code>, and <code>toolhead_filament_detected: true</code>. The outgoing path stays clear and the Box queue stays empty.</p>
+<details><summary>Full offline sensor JSON after the verified reload</summary>
+<div class="snippet"><pre tabindex="0"><code id="detached-tail-retry-sensors">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 2,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_1&quot;: 1
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: true
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot1&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: true
+}</code></pre></div>
+</details>
+<div class="snippet"><div class="snippet-bar"><span>Resume the paused print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline resume output</span></div><pre tabindex="0"><code id="detached-tail-resume-output">Requesting resume for runout-demo.gcode.
+Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Read back the resumed job and its filename</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status --json</code></pre></div>
+<p>The offline status shows the same filename with <code>print_stats.state</code> set to <code>printing</code>. At the printer, confirm extrusion has resumed.</p>
+<details><summary>Full offline status JSON after resume</summary>
+<div class="snippet"><pre tabindex="0"><code id="detached-tail-printing-status">{
+  &quot;box&quot;: {
+    &quot;active_slot&quot;: 1,
+    &quot;auto_refill&quot;: false,
+    &quot;available&quot;: true,
+    &quot;blockers&quot;: [
+      {
+        &quot;field&quot;: &quot;print_stats.state&quot;,
+        &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+        &quot;value&quot;: &quot;printing&quot;
+      },
+      {
+        &quot;field&quot;: &quot;virtual_sdcard.is_active&quot;,
+        &quot;reason&quot;: &quot;expected an inactive virtual SD card&quot;,
+        &quot;value&quot;: true
+      },
+      {
+        &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+        &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+        &quot;value&quot;: &quot;printing&quot;
+      }
+    ],
+    &quot;configured_backups&quot;: [],
+    &quot;eventtime&quot;: null,
+    &quot;external_feed&quot;: false,
+    &quot;loaded_confirmed&quot;: true,
+    &quot;loaded_slot&quot;: 2,
+    &quot;matching_backups&quot;: [],
+    &quot;observed&quot;: {
+      &quot;box_extras&quot;: {
+        &quot;box_inserted_1&quot;: 1,
+        &quot;filament_inserted_1&quot;: 1
+      },
+      &quot;box_stepper slot1&quot;: {
+        &quot;runout_button&quot;: 0
+      },
+      &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+        &quot;filament_detected&quot;: true
+      },
+      &quot;multi_color_controller&quot;: {
+        &quot;hardware&quot;: {
+          &quot;box_count&quot;: 1,
+          &quot;connected&quot;: true
+        },
+        &quot;operation&quot;: {
+          &quot;operate_state&quot;: 0
+        },
+        &quot;slots&quot;: {
+          &quot;last_loaded&quot;: &quot;slot1&quot;,
+          &quot;states&quot;: {
+            &quot;slot1&quot;: 1
+          }
+        },
+        &quot;system&quot;: {
+          &quot;ready&quot;: true
+        }
+      },
+      &quot;print_stats&quot;: {
+        &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+        &quot;state&quot;: &quot;printing&quot;
+      },
+      &quot;print_stats_manager&quot;: {
+        &quot;main_status&quot;: &quot;printing&quot;
+      },
+      &quot;save_variables&quot;: {
+        &quot;variables&quot;: {
+          &quot;auto_reload_detect&quot;: 0,
+          &quot;enable_box&quot;: 1,
+          &quot;value_t0&quot;: &quot;slot0&quot;
+        }
+      },
+      &quot;virtual_sdcard&quot;: {
+        &quot;is_active&quot;: true
+      },
+      &quot;webhooks&quot;: {
+        &quot;state&quot;: &quot;ready&quot;
+      }
+    },
+    &quot;ready&quot;: false,
+    &quot;selected_external&quot;: false,
+    &quot;selected_slot&quot;: 1,
+    &quot;slots&quot;: [
+      {
+        &quot;filament_inserted&quot;: false,
+        &quot;inserted&quot;: false,
+        &quot;intake_inserted&quot;: false,
+        &quot;live_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        },
+        &quot;name&quot;: &quot;slot0&quot;,
+        &quot;physical_slot&quot;: 1,
+        &quot;runout_button&quot;: true,
+        &quot;saved_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        }
+      },
+      {
+        &quot;filament_inserted&quot;: true,
+        &quot;inserted&quot;: true,
+        &quot;intake_inserted&quot;: true,
+        &quot;live_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        },
+        &quot;name&quot;: &quot;slot1&quot;,
+        &quot;physical_slot&quot;: 2,
+        &quot;runout_button&quot;: false,
+        &quot;saved_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        }
+      },
+      {
+        &quot;filament_inserted&quot;: null,
+        &quot;inserted&quot;: null,
+        &quot;intake_inserted&quot;: null,
+        &quot;live_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        },
+        &quot;name&quot;: &quot;slot2&quot;,
+        &quot;physical_slot&quot;: 3,
+        &quot;runout_button&quot;: null,
+        &quot;saved_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        }
+      },
+      {
+        &quot;filament_inserted&quot;: null,
+        &quot;inserted&quot;: null,
+        &quot;intake_inserted&quot;: null,
+        &quot;live_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        },
+        &quot;name&quot;: &quot;slot3&quot;,
+        &quot;physical_slot&quot;: 4,
+        &quot;runout_button&quot;: null,
+        &quot;saved_material&quot;: {
+          &quot;color&quot;: null,
+          &quot;filament&quot;: null,
+          &quot;vendor&quot;: null
+        }
+      }
+    ],
+    &quot;task&quot;: {
+      &quot;current_queue&quot;: [],
+      &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+      &quot;is_paused&quot;: false
+    },
+    &quot;tool_slots&quot;: {
+      &quot;T0&quot;: 1
+    },
+    &quot;toolhead_filament_detected&quot;: true
+  },
+  &quot;extruder&quot;: {
+    &quot;can_extrude&quot;: true,
+    &quot;target&quot;: 215.0,
+    &quot;temperature&quot;: 215.0
+  },
+  &quot;gcode_move&quot;: null,
+  &quot;heater_bed&quot;: null,
+  &quot;print_stats&quot;: {
+    &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+    &quot;state&quot;: &quot;printing&quot;
+  },
+  &quot;virtual_sdcard&quot;: {
+    &quot;is_active&quot;: true
+  },
+  &quot;webhooks&quot;: {
+    &quot;state&quot;: &quot;ready&quot;
+  }
+}</code></pre></div>
+</details>
 <h5 id="qidi-runout-verify-load">3. Verify the loaded slot and toolhead</h5>
 <div class="snippet"><div class="snippet-bar"><span>Read back the paused job and loaded filament</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
 <p>Check that <code>loaded_slot</code> is the intended physical slot, <code>loaded_confirmed</code> and <code>toolhead_filament_detected</code> are true, and the same print is still paused. Check that the Box operation has settled and its queue is clear. Inspect the printer if these readings disagree.</p>
@@ -2094,6 +2454,85 @@ Recent Klipper console messages
 <h4 id="example-qidi-restart"><code>qidi restart --firmware</code></h4>
 <p>Use when you intend to restart the firmware. The printer must report <code>standby</code> and an inactive virtual SD card. The command waits for Klipper readiness and checks the Box before returning.</p>
 <div class="snippet"><div class="snippet-bar"><span>Restart firmware from standby</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi restart --firmware</code></pre></div>
+<h4 id="qidi-print-objects">Inspect and exclude objects on an active plate</h4>
+<p>Use <code>qidi objects</code> during a running or paused print to identify a part by its registered name, 1-based index, or XY location on the plate. <code>current</code> marks the object Klipper is processing. <code>excluded</code> marks a skipped object and takes precedence over <code>current</code>. <code>active</code> marks the other eligible objects. The polygon supplies the bounding-box center and size in millimeters. When Klipper only provides a center, the size is unknown. <a href="https://www.klipper3d.org/Exclude_Object.html">Klipper object exclusion documentation</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>List the objects and their XY footprints</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi objects</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline object list</span></div><pre tabindex="0"><code id="print-objects-list-output">Job &#x27;multi-part-demo.gcode&#x27; (printing)
+  #  Object         Status    Center XY (mm)          Size XY (mm)
+  1  BRACKET_LEFT   active    30.00 / 40.00           20.00 × 20.00
+  2  BRACKET_RIGHT  current   70.00 / 37.50           20.00 × 15.00
+  3  SPACER         active    100.00 / 65.00          —</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Read object status as JSON</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi objects --json</code></pre></div>
+<p>To skip a failed part for the rest of the job, confirm its name and footprint in a fresh list. The offline example selects <code>BRACKET_RIGHT</code> at index 2. Use either command with the name or index from your own print. Indices can shift as Klipper discovers new objects, so use the exact name when carrying a selection forward. The command submits one exclusion and waits for Klipper to report the target in <code>excluded_objects</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Exclude object 2 after checking the current list</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi exclude 2</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Use the exact Klipper name instead of its index</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi exclude 'BRACKET_RIGHT'</code></pre></div>
+<p>If a numeric object name and a list index refer to different objects, use <code>--name</code> or <code>--index</code> to specify which you mean.</p>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline exclusion confirmation</span></div><pre tabindex="0"><code id="print-objects-exclude-output">Verified exclusion of &#x27;BRACKET_RIGHT&#x27; from &#x27;multi-part-demo.gcode&#x27;.</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Verify the exclusion with a read-only list</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi exclude --list</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline list after exclusion</span></div><pre tabindex="0"><code id="print-objects-verify-output">Job &#x27;multi-part-demo.gcode&#x27; (printing)
+  #  Object         Status    Center XY (mm)          Size XY (mm)
+  1  BRACKET_LEFT   active    30.00 / 40.00           20.00 × 20.00
+  2  BRACKET_RIGHT  excluded  70.00 / 37.50           20.00 × 15.00
+  3  SPACER         active    100.00 / 65.00          —</code></pre></div>
+<p>Klipper must have <code>[exclude_object]</code> enabled and the active G-code must register objects. If the list is empty, enable object labeling in the slicer and check registration on a newly sliced job. After a failed or timed-out exclusion, read the list before deciding whether to retry. <a href="https://www.klipper3d.org/G-Codes.html#exclude_object">Klipper exclusion commands</a>.</p>
+<p>The local MCP bridge client also accepts these commands and returns JSON. A numeric <code>target</code> is a 1-based index. A quoted string is an exact Klipper name.</p>
+<div class="snippet"><div class="snippet-bar"><span>Inspect objects through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" objects</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Exclude the chosen object through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  exclude '{"target":"BRACKET_RIGHT"}'</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>List object status through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  exclude '{"list":true}'</code></pre></div>
+<details><summary>Full offline object JSON after exclusion</summary>
+<div class="snippet"><pre tabindex="0"><code id="print-objects-json-output">{
+  &quot;current_object&quot;: &quot;BRACKET_RIGHT&quot;,
+  &quot;excluded_objects&quot;: [
+    &quot;BRACKET_RIGHT&quot;
+  ],
+  &quot;job&quot;: {
+    &quot;filename&quot;: &quot;multi-part-demo.gcode&quot;,
+    &quot;state&quot;: &quot;printing&quot;
+  },
+  &quot;objects&quot;: [
+    {
+      &quot;center_mm&quot;: [
+        30.0,
+        40.0
+      ],
+      &quot;index&quot;: 1,
+      &quot;name&quot;: &quot;BRACKET_LEFT&quot;,
+      &quot;size_mm&quot;: [
+        20,
+        20
+      ],
+      &quot;status&quot;: &quot;active&quot;
+    },
+    {
+      &quot;center_mm&quot;: [
+        70.0,
+        37.5
+      ],
+      &quot;index&quot;: 2,
+      &quot;name&quot;: &quot;BRACKET_RIGHT&quot;,
+      &quot;size_mm&quot;: [
+        20,
+        15
+      ],
+      &quot;status&quot;: &quot;excluded&quot;
+    },
+    {
+      &quot;center_mm&quot;: [
+        100,
+        65
+      ],
+      &quot;index&quot;: 3,
+      &quot;name&quot;: &quot;SPACER&quot;,
+      &quot;size_mm&quot;: null,
+      &quot;status&quot;: &quot;active&quot;
+    }
+  ]
+}</code></pre></div>
+</details>
+<div class="snippet"><div class="snippet-bar"><span>Run the object and bridge tests with mocked printer calls</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_objects test_printer_mcp)</code></pre></div>
 <h3 id="standalone-examples">Standalone scripts</h3>
 <p>These commands use the tools under <code>~/Documents/QIDI Max4/tools/</code>. For commands that take a slice tier, replace <code>/path/to/SLICE_TIER</code> with the full path to the <code>tier-*</code> folder containing <code>sliced/plate_1.gcode</code>. The slicer prints the run folder, and <code>result.json</code> records its accepted tier.</p>
 <h4 id="example-init-grip-project"><code>init_grip_project.py</code></h4>
@@ -2199,6 +2638,8 @@ Recent Klipper console messages
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>printer_mcp.py box</code></td><td>Return the <a href="#qidi-box-diagnostics">read-only Box diagnostics JSON</a> through the configured bridge.</td></tr>
 <tr><td><code>printer_mcp.py reload [ARGUMENTS_JSON]</code></td><td>Run the verified <a href="#example-qidi-reload">paused Box reload</a> through the bridge client.</td></tr>
+<tr><td><code>printer_mcp.py objects</code></td><td>Return the current plate’s <a href="#qidi-print-objects">registered objects and XY footprints</a> as JSON.</td></tr>
+<tr><td><code>printer_mcp.py exclude ARGUMENTS_JSON</code></td><td><a href="#qidi-print-objects">Exclude one object or list object status</a> and return JSON.</td></tr>
 <tr><td><code>printer_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke a tool in the <code>qidi_max4</code> allowlist from <code>~/.codex/config.toml</code>. Arguments default to <code>{}</code>. A UTF-8 JSON arguments file takes priority over the inline object.</td></tr>
 <tr><td><code>orca_alpha_cli.py [ORCA_FLAGS ...]</code></td><td>Pass flags to the separate Orca Alpha executable. Use <code>--help</code> for the wrapper and <code>--orca-help</code> for the executable. The wrapper owns <code>--datadir</code> and uses the workspace’s <code>config/orca-alpha-mcp-data/</code> directory.</td></tr>
 <tr><td><code>orca_alpha_mcp.py list</code></td><td>List the configured Alpha tool schemas.</td></tr>
@@ -2252,6 +2693,8 @@ Recent Klipper console messages
   cd "$HOME/Documents/QIDI Max4/tools"
   ./modeling-venv/bin/python -B qidi.py status --help
   ./modeling-venv/bin/python -B qidi.py box --help
+  ./modeling-venv/bin/python -B qidi.py objects --help
+  ./modeling-venv/bin/python -B qidi.py exclude --help
   ./modeling-venv/bin/python -B qidi.py ping --help
   ./modeling-venv/bin/python -B qidi.py history --help
   ./modeling-venv/bin/python -B qidi.py slice --help
@@ -2281,7 +2724,7 @@ Recent Klipper console messages
 <p>Copy one block at a time into iTerm. The helpers use the <a href="#bridge-utilities">configured MCP bridges</a>. Replace uppercase placeholders with your own filenames, paths, or camera name. See <a href="#orca-alpha-to-print">the full Alpha-to-print walkthrough</a> for the complete sequence.</p>
 <p><a href="#moonraker-diagnostics">Moonraker diagnostics</a> · <a href="#moonraker-file-examples">Stored G-code</a> · <a href="#moonraker-control-examples">Upload and printer controls</a> · <a href="#orca-alpha-tools">Orca Alpha</a></p>
 <h3 id="moonraker-tools">QIDI Moonraker tools</h3>
-<p>All 22 calls are available through <code>printer_mcp.py</code>. In the arguments table, <code>?</code> marks an optional field and <code>{}</code> is an empty JSON object. Select a tool name to jump to its example.</p>
+<p>All 22 calls are available through <code>printer_mcp.py</code>. The same client also provides the guarded <a href="#qidi-print-objects"><code>objects</code> and <code>exclude</code> shortcuts</a>. In the arguments table, <code>?</code> marks an optional field and <code>{}</code> is an empty JSON object. Select a tool name to jump to its example.</p>
 <details><summary>Moonraker JSON arguments</summary>
 <div class="table-wrap"><table><thead><tr><th scope="col">Tool</th><th scope="col">JSON fields</th><th scope="col">Use</th></tr></thead><tbody>
 <tr><td><a href="#example-moonraker-mcp-version"><code>moonraker_mcp_version</code></a></td><td><code>{}</code></td><td>Read the bridge version and revision.</td></tr>
