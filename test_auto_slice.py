@@ -334,7 +334,7 @@ class OfflineTests(unittest.TestCase):
                     call.upload(source, name),
                     call.verify(source, name),
                     call.moonraker("moonraker_objects_query", print_max4.STATUS_OBJECTS, "pre-start-status", timeout=15),
-                    call.preflight(printer, requirements),
+                    call.preflight(printer, requirements, starting=True),
                 ]
                 if recent_error is None:
                     expected.extend((

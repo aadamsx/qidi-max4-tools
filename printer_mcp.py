@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke an enabled tool in the local qidi_max4 Moonraker MCP configuration."""
+"""Invoke an enabled Moonraker MCP tool or inspect QIDI Box state as JSON."""
 import argparse
 import json
 import os
@@ -14,20 +14,30 @@ parser = argparse.ArgumentParser(
     description=__doc__,
     epilog=(
         'Examples\n'
+        '  python3 printer_mcp.py box\n'
         '  python3 printer_mcp.py moonraker_mcp_version\n'
         '  python3 printer_mcp.py moonraker_objects_query --arguments-file /path/to/arguments.json\n'
         'Check printer state before repeating a timed-out hardware command.'
     ),
     formatter_class=argparse.RawDescriptionHelpFormatter,
 )
-parser.add_argument('tool', metavar='TOOL', help='Tool name from the configured allowlist.')
-parser.add_argument('arguments', metavar='ARGUMENTS_JSON', nargs='?', default='{}',
+parser.add_argument('tool', metavar='TOOL',
+                    help='Name from the configured MCP allowlist, or box for read-only Box diagnostics.')
+parser.add_argument('arguments', metavar='ARGUMENTS_JSON', nargs='?',
                     help='Tool arguments as a JSON object (default: {}).')
 parser.add_argument('--arguments-file', type=Path, metavar='PATH',
                     help='Read arguments from a UTF-8 JSON file instead of the inline object.')
 args = parser.parse_args()
+if args.tool == 'box':
+    if args.arguments is not None or args.arguments_file is not None:
+        parser.error('box does not accept MCP arguments.')
+    from qidi import main as qidi_main
+
+    sys.exit(qidi_main(['box', '--json']))
+
+inline_arguments = '{}' if args.arguments is None else args.arguments
 arguments = json.loads(args.arguments_file.read_text(encoding='utf-8')
-                       if args.arguments_file else args.arguments)
+                       if args.arguments_file else inline_arguments)
 config = tomllib.loads((Path.home()/'.codex/config.toml').read_text())['mcp_servers']['qidi_max4']
 if args.tool not in config.get('enabled_tools', []):
     parser.error('Tool is not enabled in the qidi_max4 configuration.')

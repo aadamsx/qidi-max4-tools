@@ -16,8 +16,8 @@ from auto_slice import passes_gate
 from print_max4 import CURL, ORCA, WORKSPACE, JobError, Printer, format_measurement, require_file
 from qidi_box import (
     BACKUP_VARIABLE, BOX_OBJECTS, add_preflight_options, box_requirements, parse_box_state,
-    physical_slot, read_box, require_backups, require_inserted, save_variable, send_box_script,
-    slot_label, slot_name,
+    physical_slot, read_box_snapshot, require_backups, require_inserted, save_variable,
+    slot_label, slot_name, write_box_and_verify,
 )
 
 
@@ -146,6 +146,32 @@ def show_box(box):
     print(f"{'Auto-refill':<16}{refill}")
     print(f"{'Backup slots':<16}{matches}")
     print(f"{'Backup prefs':<16}{configured}")
+
+
+def box_job(args):
+    snapshot = read_box_snapshot(Printer())
+    report = snapshot.report()
+    if args.json_output:
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
+    print(f"{'Box readiness':<16}{'ready' if report['ready'] else 'blocked'}")
+    if snapshot.box is not None:
+        show_box(snapshot.box)
+    else:
+        print("Box inventory unavailable.")
+    for slot in report["slots"]:
+        inserted = {True: "inserted", False: "empty", None: "unconfirmed"}[slot["inserted"]]
+        materials = []
+        for kind in ("live", "saved"):
+            fields = slot[f"{kind}_material"]
+            values = ", ".join(f"{name}={json.dumps(value)}" for name, value in fields.items() if value is not None)
+            if values:
+                materials.append(f"{kind} {values}")
+        suffix = f" ({' | '.join(materials)})" if materials else ""
+        print(f"{slot_label(slot['physical_slot']):<16}{inserted}{suffix}")
+    print("Firmware state")
+    print(snapshot.details(report["blockers"]))
+    return 0
 
 
 def upload_job(args):
@@ -377,11 +403,12 @@ def slot_job(args):
     if number is None and args.load:
         raise JobError("--load requires a physical slot number.")
     printer = Printer()
-    box = read_box(printer, mutation=number is not None)
+    snapshot = read_box_snapshot(printer)
     if number is None:
-        show_box(box)
+        show_box(snapshot.for_inspection())
         return 0
 
+    box = snapshot.require_ready(idle=True, action="slot selection")
     require_inserted(box, number)
     load_tool = number - 1
     targets = {0: number}
@@ -389,21 +416,15 @@ def slot_job(args):
         targets[load_tool] = number
     updates = [save_variable(f"value_t{tool}", slot_name(slot))
                for tool, slot in targets.items() if box.tool_slots.get(tool) != slot]
+    routing = {f"save_variables.variables.value_t{tool}": slot_name(slot) for tool, slot in targets.items()}
     if updates:
-        send_box_script(printer, "\n".join(updates), "Box tool routing update")
-        box = read_box(printer, mutation=args.load)
-    if any(box.tool_slots.get(tool) != slot for tool, slot in targets.items()):
-        raise JobError(f"Could not confirm tool routing to {slot_label(number)} from Klipper.")
+        box = write_box_and_verify(printer, "\n".join(updates), f"Box tool routing to {slot_label(number)}", routing)
 
     if args.load:
         require_inserted(box, number)
-        send_box_script(printer, f"T{load_tool}", f"filament load from {slot_label(number)}", timeout=220)
-        box = read_box(printer)
-        if not box.loaded_confirmed or box.loaded_slot != number:
-            raise JobError(f"Could not confirm filament loaded from {slot_label(number)}. "
-                           "Check printer status before retrying.")
-        if box.selected_slot != number:
-            raise JobError(f"Filament loaded from {slot_label(number)}, but the T0 route changed.")
+        expected = {**routing, "multi_color_controller.slots.last_loaded": slot_name(number)}
+        box = write_box_and_verify(printer, f"T{load_tool}", f"T{load_tool} filament load from {slot_label(number)}",
+                                   expected, timeout=220)
     show_box(box)
     return 0
 
@@ -416,14 +437,13 @@ def backup_job(args):
         raise JobError("List each backup slot only once.")
     changing = args.clear or bool(numbers)
     printer = Printer()
-    box = read_box(printer, mutation=changing)
+    snapshot = read_box_snapshot(printer)
+    box = snapshot.require_ready(idle=True, action="backup update") if changing else snapshot.for_inspection()
     if changing:
         require_backups(box, numbers)
-        send_box_script(printer, save_variable(BACKUP_VARIABLE, [slot_name(slot) for slot in numbers]),
-                        "Box backup preferences update")
-        box = read_box(printer)
-        if box.configured_backups != numbers:
-            raise JobError("Could not confirm the saved backup preferences from Klipper.")
+        slots = [slot_name(slot) for slot in numbers]
+        box = write_box_and_verify(printer, save_variable(BACKUP_VARIABLE, slots), "Box backup preferences update",
+                                   {f"save_variables.variables.{BACKUP_VARIABLE}": slots})
         require_backups(box, numbers)
     show_box(box)
     return 0
@@ -431,15 +451,17 @@ def backup_job(args):
 
 def refill_job(args):
     printer = Printer()
-    box = read_box(printer, mutation=args.state is not None)
-    if args.state is not None:
-        target = args.state == "on"
-        send_box_script(printer, save_variable("auto_reload_detect", int(target)), "Box Auto-Refill update")
-        box = read_box(printer)
-        if box.auto_refill is not target:
-            raise JobError("Could not confirm auto_reload_detect from Klipper.")
+    changing = args.state is not None
+    snapshot = read_box_snapshot(printer)
+    box = snapshot.require_ready(idle=True, action="Auto-Refill update") if changing else snapshot.for_inspection()
+    field = "save_variables.variables.auto_reload_detect"
+    if changing:
+        target = int(args.state == "on")
+        box = write_box_and_verify(printer, save_variable("auto_reload_detect", target), "Box Auto-Refill update",
+                                   {field: target})
     elif box.auto_refill is None:
-        raise JobError("Could not confirm auto_reload_detect from Klipper.")
+        raise JobError(f"Could not confirm {field}. Observed {json.dumps(snapshot.value(field))}.\n"
+                       "Run qidi box --json to inspect the current state.")
     show_box(box)
     return 0
 
@@ -527,6 +549,7 @@ def build_parser():
         epilog=(
             "Examples (with the qidi alias)\n"
             "  qidi status\n"
+            "  qidi box --json\n"
             "  qidi slice --project demo-enclosure\n"
             "  qidi preview --project demo-enclosure --orca\n"
             "Use qidi COMMAND --help for command-specific examples."
@@ -550,6 +573,10 @@ def build_parser():
         return sub
 
     add("status", "Show printer state, progress, temperatures, overrides, and QIDI Box status when enabled.", status_job)
+    diagnostics = add("box", "Read QIDI Box inventory, firmware activity, and mutation blockers.", box_job,
+                      example_args="--json")
+    diagnostics.add_argument("--json", dest="json_output", action="store_true",
+                             help="Emit a JSON snapshot, including observed firmware fields and blocking conditions.")
     add("ping", "Check the configured Moonraker /server/info endpoint.", ping_job)
     history = add("history", "Show print history, the current job, and local runs.", history_job,
                   example_args="--limit 5 --files", project=True)

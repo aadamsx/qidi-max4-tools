@@ -167,8 +167,7 @@ class Printer:
         command = [sys.executable, str(PRINTER_HELPER), tool]
         command += ["--arguments-file", str(argument_file)] if argument_file else [json.dumps(params)]
         if record is None:
-            projects = WORKSPACE / "projects"
-            with tempfile.TemporaryFile(dir=projects) as output, tempfile.TemporaryFile(dir=projects) as errors:
+            with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
                 code = run_process(command, output, errors, tool, timeout)
                 if code:
                     errors.seek(0)
@@ -247,7 +246,7 @@ class Printer:
                 or status["virtual_sdcard"].get("is_active") is not False):
             raise JobError(f"The printer is not idle and ready. See {status_file}")
         if requirements:
-            require_box_preflight(self, requirements)
+            require_box_preflight(self, requirements, starting=True)
 
         try:
             result = self.call("moonraker_print_start", {"filename": name}, "start-response", timeout=45)

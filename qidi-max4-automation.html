@@ -343,7 +343,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>audit_gcode.py</code></td><td>Reads an existing run’s Orca logs and G-code and outputs a JSON report across all layers.</td></tr>
 <tr><td><code>audit_tree_support.py</code></td><td>Read-only check of the named part and Z heights in an existing tree-support slice.</td></tr>
 <tr><td><code>print_max4.py</code></td><td>Legacy job runner, the shared Orca and Moonraker helpers, and the status, pause, resume, and cancel controls. Use <code>--slice-only</code> for a local run.</td></tr>
-<tr><td><code>printer_mcp.py</code></td><td>Command-line client for the configured QIDI Moonraker bridge. Its effects depend on the selected tool.</td></tr>
+<tr><td><code>printer_mcp.py</code></td><td>Command-line client for the configured QIDI Moonraker bridge, including a read-only <a href="#example-printer-mcp">Box diagnostics shortcut</a>.</td></tr>
 <tr><td><code>slice_max4.py</code></td><td>Standalone local slicer with stock Max4 presets. It auto-arranges the input and writes to an output folder you select.</td></tr>
 <tr><td><code>orca_alpha_cli.py</code></td><td>Wrapper for the separate Orca Alpha app with an isolated data directory.</td></tr>
 <tr><td><code>orca_alpha_mcp.py</code></td><td>Client for the Alpha MCP’s profile discovery, local slice, and G-code metadata tools.</td></tr>
@@ -369,6 +369,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <p>Square brackets mark optional arguments. Use <code>qidi COMMAND --help</code> for help with a specific command. The project option can go before or after <code>history</code>, <code>slice</code>, <code>audit</code>, <code>preview</code>, and <code>upload</code>. For the last three, supply a run directory or select a project to use its latest accepted tier.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Command and options</th><th scope="col">Use</th></tr></thead><tbody>
 <tr><td><code>qidi status</code></td><td>Read the printer, current job, temperatures, live overrides, and QIDI Box status.</td></tr>
+<tr><td><code>qidi box [--json]</code></td><td>Inspect Box slots, filament metadata, backup matches, firmware activity, and blockers for Box changes.</td></tr>
 <tr><td><code>qidi ping</code></td><td>Check the configured Moonraker endpoint.</td></tr>
 <tr><td><code>qidi history [--project NAME] [--limit N] [--files]</code></td><td>Show print history and local runs. The default limit is 10 entries per list.</td></tr>
 <tr><td><code>qidi slice [--project NAME] [--config PATH] [--print]</code></td><td>Slice and audit one plate. Supply a project or recipe path. An explicit recipe path takes priority. Add <code>--print</code> to use the optional <a href="#qidi-box-preflight">Box preflight checks</a> during upload and start.</td></tr>
@@ -395,6 +396,11 @@ qidi tune --help</code></pre></div>
 <h4 id="example-qidi-status"><code>qidi status</code></h4>
 <p>Use before starting or controlling a job, or to check the active filename, progress, elapsed time, and filament used. It also shows nozzle and bed actual and target temperatures, speed, and flow. When the QIDI Box is enabled, <code>Box active</code> shows the selected T0 route when available. <code>Box loaded</code> shows the controller’s last-loaded slot, with older saved values marked separately. <code>Auto-refill</code> uses <code>save_variables.variables.auto_reload_detect</code>, <code>Backup slots</code> lists matching inserted spools, and <code>Backup prefs</code> lists the saved CLI preferences.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the printer state</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status</code></pre></div>
+<h4 id="qidi-box-diagnostics"><code>qidi box</code></h4>
+<p>Use this read-only check when a slot, backup, or refill change is blocked, or to review a write whose readback failed. It shows the selected route and loaded slot, which spools are inserted, known filament metadata, matching and preferred backups, Auto-Refill, and firmware activity. <code>Box readiness</code> applies to changing Box settings.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read Box inventory and readiness in iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box</code></pre></div>
+<p>In JSON, <code>ready</code> reports whether the snapshot cleared the Box change checks. Each <code>blockers</code> entry contains the firmware <code>field</code>, observed <code>value</code>, and <code>reason</code>. Look in <code>observed</code> for the reported print state, Box task queue and step, Box warnings, and Box-related saved variables. Older firmware may omit optional objects or attributes. A successful read can report <code>ready: false</code>, so inspect <code>ready</code> and <code>blockers</code> when automating a Box change.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the structured Box snapshot</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
 <h4 id="example-qidi-ping"><code>qidi ping</code></h4>
 <p>Use when a printer command cannot connect. This checks whether the configured Moonraker <code>/server/info</code> endpoint responds within eight seconds. Use <code>qidi status</code> to check job readiness.</p>
 <div class="snippet"><div class="snippet-bar"><span>Check the Moonraker connection</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi ping</code></pre></div>
@@ -421,7 +427,7 @@ qidi tune --help</code></pre></div>
 <li><code>--require-backup SLOT</code> verifies that the specified inserted slot matches the active spool’s filament type, color, and vendor. Repeat the flag to require each listed slot.</li>
 <li><code>--require-refill</code> requires Auto-Refill ON and at least one matching inserted backup. If you saved preferences with <code>qidi backup</code>, at least one of those slots must match.</li>
 </ul>
-<p>These checks read printer state and fail before upload or start if a requirement cannot be verified. Use them with <code>qidi upload</code>, <code>qidi slice --print</code>, <code>auto_slice.py --upload-only ATTEMPT_DIR</code>, <code>auto_slice.py --config TOML --print</code>, or <code>print_max4.py --config TOML</code> when uploading or starting. For a local-only slice, leave the preflight flags out.</p>
+<p>These checks read printer state and fail before upload or start if a requirement cannot be verified. Use them with <code>qidi upload</code>, <code>qidi slice --print</code>, <code>auto_slice.py --upload-only ATTEMPT_DIR</code>, <code>auto_slice.py --config TOML --print</code>, or <code>print_max4.py --config TOML</code> when uploading or starting. For a local-only slice, leave the preflight flags out. Use <a href="#qidi-box-diagnostics"><code>qidi box</code></a> to inspect live firmware activity and spool metadata.</p>
 <div class="snippet"><div class="snippet-bar"><span>Require slot 3, a matching backup in slot 4, and Auto-Refill</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi upload --project demo-bracket --print --require-slot 3 --require-backup 4 --require-refill</code></pre></div>
 <h4 id="example-qidi-tune"><code>qidi tune</code></h4>
 <p>Use to adjust a live print, for example to watch an overhang layer at 90% of the programmed speed. Klipper must be ready, and the command reads back each supplied value. <code>--speed</code> and <code>--flow</code> take percentages. <code>--temp</code> and <code>--bed</code> take degrees Celsius.</p>
@@ -494,7 +500,9 @@ qidi tune --help</code></pre></div>
   --output-dir "$HOME/Documents/QIDI Max4/projects/demo-bracket/sliced/stock-check" \
   --bed-type 'Textured PEI Plate'</code></pre></div>
 <h4 id="example-printer-mcp"><code>printer_mcp.py</code></h4>
-<p>Use when you need specific Moonraker fields in JSON or need to invoke an enabled tool directly. This read-only query returns the job state and filename. See the <a href="#moonraker-tools">Moonraker tool list</a> for the other calls and their arguments.</p>
+<p>The <code>box</code> shortcut returns the same JSON as <a href="#qidi-box-diagnostics"><code>qidi box --json</code></a>. It uses the existing Moonraker objects query through the configured bridge.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read Box diagnostics through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" box</code></pre></div>
+<p>Use a tool name to request specific Moonraker fields in JSON or invoke another enabled tool directly. This read-only query returns the job state and filename. See the <a href="#moonraker-tools">Moonraker tool list</a> for the other calls and their arguments.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read two fields from Moonraker</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
   moonraker_objects_query '{"objects":{"print_stats":["state","filename"]}}'</code></pre></div>
 <h4 id="example-orca-alpha-cli"><code>orca_alpha_cli.py</code></h4>
@@ -548,6 +556,7 @@ qidi tune --help</code></pre></div>
 <p>The installed OrcaSlicer 2.5.2 app uses a <code>Qidi.opc</code> bundle. The saved-preset workflow in <a href="#project-initializer">From model to print</a> uses explicit flattened files.</p>
 <h3 id="bridge-utilities">Printer, Orca Alpha, and SolidCraft bridges</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
+<tr><td><code>printer_mcp.py box</code></td><td>Return the <a href="#qidi-box-diagnostics">read-only Box diagnostics JSON</a> through the configured bridge.</td></tr>
 <tr><td><code>printer_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke a tool in the <code>qidi_max4</code> allowlist from <code>~/.codex/config.toml</code>. Arguments default to <code>{}</code>. A UTF-8 JSON arguments file takes priority over the inline object.</td></tr>
 <tr><td><code>orca_alpha_cli.py [ORCA_FLAGS ...]</code></td><td>Pass flags to the separate Orca Alpha executable. Use <code>--help</code> for the wrapper and <code>--orca-help</code> for the executable. The wrapper owns <code>--datadir</code> and uses the workspace’s <code>config/orca-alpha-mcp-data/</code> directory.</td></tr>
 <tr><td><code>orca_alpha_mcp.py list</code></td><td>List the configured Alpha tool schemas.</td></tr>
@@ -600,6 +609,7 @@ qidi tune --help</code></pre></div>
   set -e
   cd "$HOME/Documents/QIDI Max4/tools"
   ./modeling-venv/bin/python -B qidi.py status --help
+  ./modeling-venv/bin/python -B qidi.py box --help
   ./modeling-venv/bin/python -B qidi.py ping --help
   ./modeling-venv/bin/python -B qidi.py history --help
   ./modeling-venv/bin/python -B qidi.py slice --help
