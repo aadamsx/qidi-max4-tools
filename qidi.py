@@ -10,12 +10,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import BadZipFile, ZipFile
 
 from auto_slice import passes_gate
-from print_max4 import CURL, ORCA, WORKSPACE, JobError, Printer, format_measurement, require_file
+from print_max4 import CONTROL_STATUS_OBJECTS, CURL, ORCA, WORKSPACE, JobError, Printer, format_measurement, require_file
 from qidi_box import (
-    BACKUP_VARIABLE, BOX_OBJECTS, add_preflight_options, box_requirements, parse_box_state,
+    BACKUP_VARIABLE, BOX_OBJECTS, TOOLHEAD_SENSOR, add_preflight_options, box_requirements, match_slot_metadata, parse_box_state,
     physical_slot, read_box_snapshot, require_backups, require_inserted, save_variable,
     slot_label, slot_name, task_step_name, write_box_and_verify,
 )
@@ -148,6 +149,14 @@ def show_box(box):
     print(f"{'Backup prefs':<16}{configured}")
 
 
+def slot_sensor_text(sensors):
+    values = {True: "detected", False: "clear", None: "unknown"}
+    runout = {True: "triggered", False: "clear", None: "unknown"}
+    return (f"intake {values[sensors['intake_inserted']]} | "
+            f"filament path {values[sensors['filament_inserted']]} | "
+            f"runout button {runout[sensors['runout_button']]}")
+
+
 def box_job(args):
     snapshot = read_box_snapshot(Printer())
     report = snapshot.report()
@@ -171,7 +180,7 @@ def box_job(args):
                 if values:
                     materials.append(f"{kind} {values}")
         suffix = f" ({' | '.join(materials)})" if materials else ""
-        print(f"{slot_label(slot['physical_slot']):<16}{inserted}{suffix}")
+        print(f"{slot_label(slot['physical_slot']):<16}{inserted}{suffix} | {slot_sensor_text(slot)}")
     task = report["task"]
     if queue := task.get("current_queue"):
         queue_text = " -> ".join(history_text(task_step_name(item)) if task_step_name(item) else json.dumps(item)
@@ -208,7 +217,15 @@ def show_measurement(label, value, unit, scale=1):
     print(f"{label:<16}{format_measurement(value, unit, scale)}")
 
 
-def status_job(_args):
+def status_job(args):
+    if args.json_output:
+        extra = {**CONTROL_STATUS_OBJECTS["objects"], **{key: LIVE_OBJECTS[key]
+                 for key in ("extruder", "heater_bed", "gcode_move")}}
+        snapshot = read_box_snapshot(Printer(), extra_objects=extra)
+        data = {name: snapshot.status.get(name) for name in extra}
+        data["box"] = snapshot.report()
+        print(json.dumps(data, indent=2, sort_keys=True))
+        return 0
     code = run_tool("print_max4.py", "status")
     if code:
         return code
@@ -220,6 +237,11 @@ def status_job(_args):
     box = parse_box_state(live)
     if box is not None:
         show_box(box)
+        for number, slot in box.slots.items():
+            print(f"{slot_label(number):<16}{slot_sensor_text(slot.sensor_report())}")
+        toolhead = object_value(live, TOOLHEAD_SENSOR, "filament_detected")
+        if type(toolhead) in (bool, int) and toolhead in (0, 1):
+            print(f"{'Toolhead sensor':<16}{'detected' if toolhead else 'clear'}")
     return 0
 
 
@@ -411,12 +433,17 @@ def tune_job(args):
 
 def slot_job(args):
     number = args.slot
-    if number is None and args.load:
-        raise JobError("--load requires a physical slot number.")
+    if number is None and (args.load or args.match_slot is not None):
+        raise JobError("--load and --match-slot require a physical target slot number.")
     printer = Printer()
     snapshot = read_box_snapshot(printer)
     if number is None:
         show_box(snapshot.for_inspection())
+        return 0
+    if args.match_slot is not None:
+        box = match_slot_metadata(printer, snapshot, number, args.match_slot)
+        print(f"Verified saved metadata for {slot_label(number)} from {slot_label(args.match_slot)}.")
+        show_box(box)
         return 0
 
     box = snapshot.require_ready(idle=True, action="slot selection")
@@ -433,7 +460,10 @@ def slot_job(args):
 
     if args.load:
         require_inserted(box, number)
-        expected = {**routing, "multi_color_controller.slots.last_loaded": slot_name(number)}
+        loaded_field = ("box_extras.loaded_slot" if isinstance(snapshot.value("box_extras.boxes"), list)
+                        and not isinstance(snapshot.value("multi_color_controller.slots"), dict)
+                        else "multi_color_controller.slots.last_loaded")
+        expected = {**routing, loaded_field: slot_name(number)}
         box = write_box_and_verify(printer, f"T{load_tool}", f"T{load_tool} filament load from {slot_label(number)}",
                                    expected, timeout=220)
     show_box(box)
@@ -484,6 +514,79 @@ def refill_job(args):
 def control_job(args):
     arguments = ["--filename", args.filename] if args.command == "cancel" else []
     return run_tool("print_max4.py", args.command, *arguments)
+
+
+def reload_job(args):
+    from qidi_reload import reload_paused
+
+    number = reload_paused(Printer(), slot=args.slot, temperature=args.temp, purge=args.purge)
+    print(f"Verified reload from {slot_label(number)}. The print is still paused.")
+    return 0
+
+
+def resume_job(args):
+    from qidi_resume import resume_print
+
+    resume_print(Printer(), args.temp)
+    return 0
+
+
+def restart_job(_args):
+    printer = Printer()
+    before = read_box_snapshot(printer)
+    state = before.value("print_stats.state")
+    active = before.value("virtual_sdcard.is_active")
+    if state != "standby" or active is not False:
+        raise JobError("Firmware restart requires standby and an inactive virtual SD card. "
+                       f"Observed print_stats.state={state!r}, virtual_sdcard.is_active={active!r}.")
+    box_expected = before.box is not None or before.value("save_variables.variables.enable_box") in (True, 1)
+    online_before = {number for number, slot in before.box.slots.items() if slot.online is True} if before.box else set()
+    acknowledged = False
+    detail = "Moonraker did not acknowledge the firmware restart."
+    try:
+        result = printer.call("moonraker_gcode_script", {"script": "FIRMWARE_RESTART"}, timeout=12)
+        acknowledged = result.get("ok") is True
+    except (JobError, OSError) as error:
+        detail = str(error)
+    confirmations = 0
+    observed_restart = False
+    deadline = time.monotonic() + 90
+    for _ in range(30):
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(2)
+        try:
+            snapshot = read_box_snapshot(printer)
+        except (JobError, OSError) as error:
+            confirmations = 0
+            detail = str(error)
+            continue
+        webhooks = snapshot.value("webhooks.state")
+        if webhooks in ("startup", "shutdown", "disconnected", "initializing"):
+            observed_restart = True
+        blockers = snapshot.blockers()
+        box_ready = not blockers if box_expected or snapshot.box is not None else True
+        online_now = {number for number, slot in snapshot.box.slots.items() if slot.online is True} if snapshot.box else set()
+        missing = online_before - online_now
+        if missing:
+            box_ready = False
+        idle = snapshot.value("print_stats.state") == "standby" and snapshot.value("virtual_sdcard.is_active") is False
+        if webhooks == "ready" and idle and box_ready and (acknowledged or observed_restart):
+            confirmations += 1
+            if confirmations == 2:
+                print("Firmware restart confirmed. Klipper is ready.")
+                if snapshot.box is not None:
+                    print("Box readiness   ready")
+                    show_box(snapshot.box)
+                return 0
+        else:
+            confirmations = 0
+            observations = snapshot.details(blockers)
+            if missing:
+                observations += f"\nPreviously online physical slots still unavailable: {sorted(missing)}."
+            detail = observations or detail
+    raise JobError(f"Could not confirm firmware restart and settled Box readiness. {detail}\n"
+                   "Check qidi status and qidi box before issuing another restart.")
 
 
 def preview_job(args):
@@ -587,7 +690,8 @@ def build_parser():
                              help="Run or tier directory. Otherwise select the project's latest accepted tier.")
         return sub
 
-    add("status", "Show printer state, progress, temperatures, overrides, and QIDI Box status when enabled.", status_job)
+    status = add("status", "Show printer state, progress, temperatures, overrides, and QIDI Box status when enabled.", status_job)
+    status.add_argument("--json", dest="json_output", action="store_true", help="Emit printer status and Box diagnostics as JSON.")
     diagnostics = add("box", "Read QIDI Box inventory, firmware activity, and mutation blockers.", box_job,
                       example_args="--json")
     diagnostics.add_argument("--json", dest="json_output", action="store_true",
@@ -632,8 +736,11 @@ def build_parser():
     slot = add("slot", "Inspect the QIDI Box or select a physical slot for T0.", slot_job, example_args="3")
     slot.add_argument("slot", nargs="?", type=physical_slot, metavar="SLOT",
                       help="1-based physical slot. The range is detected from the connected Box count.")
-    slot.add_argument("--load", action="store_true",
+    slot_action = slot.add_mutually_exclusive_group()
+    slot_action.add_argument("--load", action="store_true",
                       help="Also map and run T(SLOT-1) to physically load the selected spool.")
+    slot_action.add_argument("--match-slot", type=physical_slot, metavar="SOURCE_SLOT",
+                             help="Copy verified saved filament, color, and vendor IDs from this slot while on standby.")
 
     backup = add("backup", "Inspect or configure backup slots for CLI preflight.", backup_job, example_args="2 3")
     backup.add_argument("slots", nargs="*", type=physical_slot, metavar="SLOT",
@@ -642,7 +749,17 @@ def build_parser():
                         help="Clear saved CLI preferences and use automatic match discovery.")
 
     add("pause", "Pause the current job.", control_job)
-    add("resume", "Resume the paused job.", control_job)
+    reload = add("reload", "Load filament from the QIDI Box while keeping the job paused.", reload_job,
+                 example_args="--slot 2 --temp 220")
+    reload.add_argument("--slot", type=physical_slot, metavar="SLOT", help="Physical Box slot. Omit to use the current job slot.")
+    reload.add_argument("--temp", type=nonnegative, metavar="C", help="Requested nozzle temperature in Celsius.")
+    reload.add_argument("--purge", action="store_true", help="Purge only at the verified firmware purge position.")
+    resume = add("resume", "Resume the paused job with nozzle heat and firmware confirmation.", resume_job,
+                 example_args="--temp 220")
+    resume.add_argument("--temp", type=nonnegative, metavar="C", help="Override the recovered nozzle target in Celsius.")
+    restart = add("restart", "Restart Klipper firmware and verify readiness while on standby.", restart_job,
+                  example_args="--firmware")
+    restart.add_argument("--firmware", action="store_true", required=True, help="Request a firmware restart.")
     cancel = add("cancel", "Cancel the specified active job.", control_job,
                  example_args="--yes --filename demo.gcode")
     cancel.add_argument("--yes", required=True, action="store_true", help="Confirm cancellation.")

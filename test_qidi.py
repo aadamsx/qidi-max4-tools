@@ -147,7 +147,10 @@ def set_box_busy(box):
         "is_tool_change": True,
         "operation": {"operate_state": 2},
         "box_warning_info": {"message": "Feed path blocked"},
+        "box_inserted_0": False,
+        "filament_inserted_0": True,
     }
+    box.status["box_stepper slot0"] = {"runout_button": 0}
 
 
 class ParserTests(unittest.TestCase):
@@ -280,11 +283,21 @@ class DelegationTests(unittest.TestCase):
                                      "cancel", "--filename", filename], check=False)
 
     @patch.object(qidi.subprocess, "run", return_value=completed())
-    def test_pause_and_resume_delegate_to_controls(self, run):
-        for command in ("pause", "resume"):
-            with self.subTest(command=command):
-                self.assertEqual(invoke(command)[0], 0)
-                self.assertEqual(run.call_args.args[0][-2:], [str(qidi.TOOLS / "print_max4.py"), command])
+    def test_pause_delegates_to_controls(self, run):
+        self.assertEqual(invoke("pause")[0], 0)
+        self.assertEqual(run.call_args.args[0][-2:], [str(qidi.TOOLS / "print_max4.py"), "pause"])
+
+    @patch("qidi_resume.resume_print")
+    @patch.object(qidi, "Printer")
+    def test_resume_uses_thermal_workflow(self, printer, resume):
+        self.assertEqual(invoke("resume", "--temp", "218.5")[0], 0)
+        resume.assert_called_once_with(printer.return_value, 218.5)
+
+    @patch("qidi_reload.reload_paused", return_value=3)
+    @patch.object(qidi, "Printer")
+    def test_reload_passes_options_to_paused_workflow(self, printer, reload):
+        self.assertEqual(invoke("reload", "--slot", "3", "--temp", "215", "--purge")[0], 0)
+        reload.assert_called_once_with(printer.return_value, slot=3, temperature=215.0, purge=True)
 
 
 class RunSelectionTests(unittest.TestCase):
@@ -348,6 +361,45 @@ class LiveCommandTests(unittest.TestCase):
         self.assertRegex(output, r"Box loaded +Slot 1 \(slot0\)")
         self.assertRegex(output, r"Backup slots +Slot 1 \(slot0\)")
         self.assertRegex(output, r"Backup prefs +Slot 1 \(slot0\)")
+
+    def test_status_preserves_separate_intake_and_path_sensors(self):
+        box = FakeBox()
+        box.status["box_extras"].update(box_inserted_0=0, filament_inserted_0=1)
+        box.status["box_stepper slot0"] = {"runout_button": 0}
+        with patch.object(qidi, "Printer", return_value=box), patch.object(qidi, "run_tool", return_value=0) as helper:
+            code, output, error = invoke("status", "--json")
+            helper.assert_not_called()
+            self.assertEqual((code, error), (0, ""))
+            slot = json.loads(output)["box"]["slots"][0]
+            self.assertEqual((slot["intake_inserted"], slot["filament_inserted"], slot["runout_button"]),
+                             (False, True, False))
+            self.assertIs(slot["inserted"], False)
+            code, output, error = invoke("status")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("intake clear | filament path detected | runout button clear", output)
+
+    def test_box_reads_nested_sensor_and_loaded_slot_layout(self):
+        box = FakeBox()
+        del box.status["multi_color_controller"]["slots"]
+        del box.status["multi_color_controller"]["hardware"]
+        box.status["multi_color_controller"].update(box_count=2, enable_box=1)
+        info = {"filament_str": "PLA Basic", "color_rgb_str": ["#D0D0D0"], "vendor_str": "Generic"}
+        box.status["box_extras"].update(loaded_slot="slot4", boxes=[
+            {"is_online": 1, "box_inserted_0": 1, "filament_inserted_0": 0},
+            {"is_online": 1, "box_inserted_0": 0, "filament_inserted_0": 1, "filament_info": [info]},
+        ])
+        with patch.object(qidi, "Printer", return_value=box):
+            code, output, error = invoke("box", "--json")
+        self.assertEqual((code, error), (0, ""))
+        report = json.loads(output)
+        self.assertEqual(report["loaded_slot"], 5)
+        self.assertTrue(report["loaded_confirmed"])
+        self.assertEqual((report["slots"][0]["intake_inserted"], report["slots"][4]["intake_inserted"],
+                          report["slots"][4]["filament_inserted"]), (True, False, True))
+        self.assertEqual(report["slots"][4]["live_material"]["color"], ["#D0D0D0"])
+        second_box = report["observed"]["box_extras"]["boxes"][1]
+        self.assertEqual(second_box["filament_inserted_0"], 1)
+        self.assertNotIn("filament_info", second_box)
 
     @patch.object(qidi, "Printer")
     def test_tune_sends_requested_overrides_and_reads_back(self, printer):
@@ -687,6 +739,14 @@ class BoxDiagnosticTests(unittest.TestCase):
         self.box.variables.update(qidi_tools_backup_slots=["slot1"], auto_reload_detect=1,
                                   unrelated_setting="omit from export")
         self.box.status["box_stepper slot1"] = {"runout_button": 0}
+        self.box.status["box_extras"].update(is_tool_change=False, operation={"operate_state": 0},
+                                           box_inserted_0=True, filament_inserted_0=True,
+                                           box_inserted_1=True, filament_inserted_1=False)
+        self.box.status["print_stats_manager"] = {"main_status": "ready"}
+        self.box.status["multi_color_controller"]["task"] = {
+            "current_step": "BOX_IDLE", "current_queue": [], "is_paused": False,
+        }
+        self.box.status["filament_switch_sensor filament_switch_sensor"] = {"filament_detected": True}
         code, output, error = invoke("box", "--json")
 
         self.assertEqual((code, error), (0, ""))
@@ -697,6 +757,10 @@ class BoxDiagnosticTests(unittest.TestCase):
         self.assertEqual(report["matching_backups"], [2])
         self.assertEqual(report["configured_backups"], [2])
         self.assertEqual(report["blockers"], [])
+        self.assertEqual(report["task"], {"current_step": "BOX_IDLE", "current_queue": [], "is_paused": False})
+        self.assertIs(report["toolhead_filament_detected"], True)
+        self.assertEqual((report["slots"][1]["intake_inserted"], report["slots"][1]["filament_inserted"]),
+                         (True, False))
         self.assertEqual([(slot["physical_slot"], slot["name"], slot["inserted"]) for slot in report["slots"]],
                          [(1, "slot0", True), (2, "slot1", True), (3, "slot2", True), (4, "slot3", False)])
         self.assertIn("PLA Basic", json.dumps(report["slots"][0]["live_material"]))
@@ -947,6 +1011,84 @@ class BoxDiagnosticTests(unittest.TestCase):
                                "box_extras.box_warning_info", "Feed path blocked", "qidi box --json"):
                     self.assertIn(detail, error)
         self.assertFalse(self.box.scripts)
+
+
+class BoxMaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.box = FakeBox()
+        self.enterContext(patch.object(qidi, "Printer", return_value=self.box))
+
+    def test_match_slot_copies_and_verifies_saved_ids_without_routing(self):
+        self.box.variables.update(filament_slot1=9, color_slot1=20, vendor_slot1=2)
+        code, output, error = invoke("slot", "2", "--match-slot", "1")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Verified saved metadata", output)
+        self.assertEqual([self.box.variables[f"{field}_slot1"] for field in ("filament", "color", "vendor")], [7, 3, 0])
+        self.assertEqual(self.box.variables["value_t0"], "slot0")
+        self.assertEqual(self.box.scripts, [
+            'SAVE_VARIABLE VARIABLE=filament_slot1 VALUE="7"',
+            'SAVE_VARIABLE VARIABLE=color_slot1 VALUE="3"',
+            'SAVE_VARIABLE VARIABLE=vendor_slot1 VALUE="0"',
+        ])
+
+    def test_match_slot_rejects_non_standby_and_conflicting_live_material(self):
+        self.box.status["print_stats"]["state"] = "complete"
+        self.assertIn("standby", invoke("slot", "2", "--match-slot", "1")[2])
+        self.box.status["print_stats"]["state"] = "standby"
+        self.assertIn("different live spool metadata", invoke("slot", "3", "--match-slot", "1")[2])
+        self.assertFalse(self.box.scripts)
+
+    def test_match_slot_reports_failed_readback(self):
+        self.box.variables["color_slot1"] = 20
+        self.box.ignore_writes.add("color_slot1")
+        code, _, error = invoke("slot", "2", "--match-slot", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("color_slot1: expected 3, observed 20", error)
+
+    def test_conflicting_live_intake_cannot_fall_back_to_saved_insertion(self):
+        self.box.status["box_extras"]["boxes"] = [{"is_online": 1, "box_inserted_1": 1}]
+        self.box.status["filament_switch_sensor box_inserted_1"] = {"filament_detected": False}
+        self.box.status["box_stepper slot1"] = {"runout_button": 0}
+        self.box.variables["color_slot1"] = 20
+        report = json.loads(invoke("box", "--json")[1])
+        self.assertIsNone(report["slots"][1]["intake_inserted"])
+        self.assertIsNone(report["slots"][1]["inserted"])
+        self.assertIn("inserted filament", invoke("slot", "2", "--match-slot", "1")[2])
+        self.assertFalse(self.box.scripts)
+
+    def test_restart_requires_exact_standby_and_inactive_sd(self):
+        for state, active in (("paused", False), ("complete", False), ("standby", True), ("standby", None)):
+            with self.subTest(state=state, active=active):
+                self.box.status["print_stats"]["state"] = state
+                self.box.status["virtual_sdcard"]["is_active"] = active
+                code, _, error = invoke("restart", "--firmware")
+                self.assertEqual(code, 1)
+                self.assertIn("Firmware restart requires standby", error)
+        self.assertFalse(self.box.scripts)
+
+    @patch.object(qidi.time, "sleep")
+    def test_restart_sends_once_and_waits_for_stable_box_readiness(self, sleep):
+        template = self.box.status
+        template["box_extras"]["boxes"] = [{"is_online": 1}]
+        startup = deepcopy(template)
+        startup["webhooks"]["state"] = "startup"
+        busy = deepcopy(template)
+        busy["box_extras"]["boxes"][0]["is_online"] = 0
+        reads = iter((template, startup, busy, template, template))
+
+        def respond(tool, params, **kwargs):
+            if tool == "moonraker_gcode_script":
+                self.box.scripts.append(params["script"])
+                raise qidi.JobError("Transport ended during firmware restart.")
+            self.assertEqual(tool, "moonraker_objects_query")
+            return {"status": next(reads)}
+
+        with patch.object(self.box, "call", side_effect=respond):
+            code, output, error = invoke("restart", "--firmware")
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Box readiness   ready", output)
+        self.assertEqual(self.box.scripts, ["FIRMWARE_RESTART"])
+        self.assertEqual(sleep.call_count, 4)
 
 
 class BoxPreflightTests(unittest.TestCase):

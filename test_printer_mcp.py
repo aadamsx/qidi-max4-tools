@@ -26,6 +26,23 @@ def invoke(*arguments):
 
 class PrinterMcpCliTests(unittest.TestCase):
     @patch("subprocess.Popen")
+    @patch("qidi.main", return_value=0)
+    def test_reload_passes_validated_json_to_the_same_guarded_cli(self, qidi_main, popen):
+        code, output, error = invoke("reload", '{"slot":2,"temp":218.5,"purge":true}')
+        self.assertEqual((code, output, error), (0, "", ""))
+        qidi_main.assert_called_once_with(["reload", "--slot", "2", "--temp", "218.5", "--purge"])
+        popen.assert_not_called()
+
+    @patch("subprocess.Popen")
+    @patch("qidi.main")
+    def test_reload_rejects_non_boolean_purge_before_dispatch(self, qidi_main, popen):
+        code, _, error = invoke("reload", '{"purge":"false"}')
+        self.assertEqual(code, 2)
+        self.assertIn("purge boolean", error)
+        qidi_main.assert_not_called()
+        popen.assert_not_called()
+
+    @patch("subprocess.Popen")
     @patch("qidi.main")
     def test_box_uses_qidi_json_output_and_exit_code(self, qidi_main, popen):
         def report(_args):

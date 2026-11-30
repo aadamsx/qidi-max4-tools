@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke an enabled Moonraker MCP tool or inspect QIDI Box state as JSON."""
+"""Invoke an enabled Moonraker MCP tool or a guarded QIDI Box workflow."""
 import argparse
 import json
 import os
@@ -15,6 +15,7 @@ parser = argparse.ArgumentParser(
     epilog=(
         'Examples\n'
         '  python3 printer_mcp.py box\n'
+        '  python3 printer_mcp.py reload \'{"slot": 2, "temp": 220}\'\n'
         '  python3 printer_mcp.py moonraker_mcp_version\n'
         '  python3 printer_mcp.py moonraker_objects_query --arguments-file /path/to/arguments.json\n'
         'Check printer state before repeating a timed-out hardware command.'
@@ -22,7 +23,7 @@ parser = argparse.ArgumentParser(
     formatter_class=argparse.RawDescriptionHelpFormatter,
 )
 parser.add_argument('tool', metavar='TOOL',
-                    help='Name from the configured MCP allowlist, or box for read-only Box diagnostics.')
+                    help='Name from the MCP allowlist, box for diagnostics, or reload for a paused Box reload.')
 parser.add_argument('arguments', metavar='ARGUMENTS_JSON', nargs='?',
                     help='Tool arguments as a JSON object (default: {}).')
 parser.add_argument('--arguments-file', type=Path, metavar='PATH',
@@ -36,8 +37,28 @@ if args.tool == 'box':
     sys.exit(qidi_main(['box', '--json']))
 
 inline_arguments = '{}' if args.arguments is None else args.arguments
-arguments = json.loads(args.arguments_file.read_text(encoding='utf-8')
-                       if args.arguments_file else inline_arguments)
+try:
+    arguments = json.loads(args.arguments_file.read_text(encoding='utf-8')
+                           if args.arguments_file else inline_arguments)
+except (ValueError, OSError) as error:
+    parser.error(f'Could not read tool arguments. {error}')
+if args.tool == 'reload':
+    if not isinstance(arguments, dict) or set(arguments) - {'slot', 'temp', 'purge'}:
+        parser.error('reload accepts only a JSON object with slot, temp, and purge.')
+    if ('slot' in arguments and type(arguments['slot']) is not int
+            or 'temp' in arguments and type(arguments['temp']) not in (int, float)
+            or 'purge' in arguments and type(arguments['purge']) is not bool):
+        parser.error('reload expects a slot integer, temp number, and purge boolean.')
+    from qidi import main as qidi_main
+
+    command = ['reload']
+    for field in ('slot', 'temp'):
+        if field in arguments:
+            command.extend((f'--{field}', str(arguments[field])))
+    if arguments.get('purge'):
+        command.append('--purge')
+    sys.exit(qidi_main(command))
+
 config = tomllib.loads((Path.home()/'.codex/config.toml').read_text())['mcp_servers']['qidi_max4']
 if args.tool not in config.get('enabled_tools', []):
     parser.error('Tool is not enabled in the qidi_max4 configuration.')

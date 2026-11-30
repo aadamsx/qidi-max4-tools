@@ -14,6 +14,9 @@ SLOTS_PER_BOX = 4
 FIRMWARE_SLOTS = 16
 BACKUP_VARIABLE = "qidi_tools_backup_slots"
 MATERIAL_FIELDS = ("filament", "color", "vendor")
+SLOT_SENSOR_KEYS = tuple(f"{kind}_inserted_{index}" for index in range(FIRMWARE_SLOTS)
+                         for kind in ("box", "filament"))
+TOOLHEAD_SENSOR = "filament_switch_sensor filament_switch_sensor"
 TASK_ALIASES = {
     "current_step": ("current_step", "step"),
     "current_queue": ("current_queue", "queue"),
@@ -22,13 +25,19 @@ TASK_ALIASES = {
 }
 BOX_OBJECTS = {
     "save_variables": ["variables"],
-    "multi_color_controller": ["hardware", "operation", "slots", "system"],
-    **{f"box_stepper slot{i}": ["runout_button"] for i in range(FIRMWARE_SLOTS)},
+    "multi_color_controller": ["hardware", "operation", "slots", "system", "box_count", "enable_box",
+                               "auto_reload_detect", "box_warning_info", "extruder_limit_state"],
+    "box_extras": ["boxes", "loaded_slot", "last_load_slot", *SLOT_SENSOR_KEYS],
+    TOOLHEAD_SENSOR: ["filament_detected"],
+    **{f"box_stepper slot{i}": ["runout_button", f"box_inserted_{i}", f"filament_inserted_{i}"]
+       for i in range(FIRMWARE_SLOTS)},
+    **{f"filament_switch_sensor {key}": ["filament_detected"] for key in SLOT_SENSOR_KEYS},
 }
 DIAGNOSTIC_OBJECTS = {
     **BOX_OBJECTS,
     "multi_color_controller": [*BOX_OBJECTS["multi_color_controller"], "task"],
-    "box_extras": ["is_tool_change", "box_button_state", "operation", "box_warning_info", "boxes", "filament_info"],
+    "box_extras": [*BOX_OBJECTS["box_extras"], "is_tool_change", "box_button_state", "operation",
+                   "box_warning_info", "filament_info", "b_endstop_state", "e_endstop_state"],
     "webhooks": ["state", "state_message"],
     "print_stats": ["state", "filename", "message"],
     "print_stats_manager": ["main_status", "sub_status", "current_step", "main_status_stack", "sub_status_stack"],
@@ -41,7 +50,7 @@ CONTEXT_FIELDS = (
     "multi_color_controller.system.ready", "multi_color_controller.operation.operate_state",
     "multi_color_controller.operation.is_waiting_user", "multi_color_controller.operation.error",
     "box_extras.is_tool_change", "box_extras.box_button_state", "box_extras.operation.operate_state",
-    "box_extras.box_warning_info",
+    "box_extras.box_warning_info", "multi_color_controller.box_warning_info",
 )
 
 
@@ -51,6 +60,15 @@ def _mapping(value):
 
 def _switch(value):
     return bool(value) if type(value) in (int, bool) and value in (0, 1) else None
+
+
+def _slot_sensor(status, stepper, box_entry, key, local_key):
+    extras = _mapping(status.get("box_extras"))
+    dedicated = _mapping(status.get(f"filament_switch_sensor {key}"))
+    raw = (box_entry.get(local_key), dedicated.get("filament_detected"), extras.get(key), stepper.get(key))
+    readings = {_switch(value) for value in raw if value is not None}
+    # Multiple valid readings must agree. Saved values may refer to older observations.
+    return (next(iter(readings)) if len(readings) == 1 else None, bool(readings))
 
 
 def slot_number(value, limit=FIRMWARE_SLOTS):
@@ -124,6 +142,16 @@ class BoxSlot:
     saved_material: tuple
     live_material: tuple
     online: bool | None
+    intake_inserted: bool | None = None
+    filament_inserted: bool | None = None
+    runout_button: bool | None = None
+
+    def sensor_report(self):
+        return {
+            "intake_inserted": self.intake_inserted,
+            "filament_inserted": self.filament_inserted,
+            "runout_button": self.runout_button,
+        }
 
 
 @dataclass(frozen=True)
@@ -186,11 +214,13 @@ def parse_box_state(status):
     controller = _mapping(status.get("multi_color_controller"))
     hardware = _mapping(controller.get("hardware"))
     connected = _switch(hardware.get("connected"))
-    enabled = _switch(variables.get("enable_box"))
+    enabled = _switch(variables.get("enable_box", controller.get("enable_box")))
     if enabled is False or connected is False or (enabled is not True and connected is not True):
         return None
 
-    count = hardware.get("box_count", variables.get("box_count", 1))
+    count = hardware.get("box_count", controller.get("box_count"))
+    if count is None:
+        count = variables.get("box_count", 1)
     if type(count) is not int or not 1 <= count <= FIRMWARE_SLOTS // SLOTS_PER_BOX:
         return None
     extra_boxes = _extra_boxes(status)
@@ -204,14 +234,23 @@ def parse_box_state(status):
     for number in range(1, limit + 1):
         key = slot_name(number)
         box_index = (number - 1) // SLOTS_PER_BOX
-        online = _switch(_mapping(extra_boxes[box_index]).get("is_online")) if box_index < len(extra_boxes) else None
+        box_entry = _mapping(extra_boxes[box_index]) if box_index < len(extra_boxes) else {}
+        online = _switch(box_entry.get("is_online"))
         if online is False:
             slots[number] = BoxSlot(None, (None,) * 3, (None,) * 3, online)
             continue
         state = states.get(key)
-        sensor = _switch(_mapping(status.get(f"box_stepper {key}")).get("runout_button"))
+        stepper = _mapping(status.get(f"box_stepper {key}"))
+        local_index = (number - 1) % SLOTS_PER_BOX
+        intake, intake_observed = _slot_sensor(
+            status, stepper, box_entry, f"box_inserted_{number - 1}", f"box_inserted_{local_index}")
+        path, _ = _slot_sensor(
+            status, stepper, box_entry, f"filament_inserted_{number - 1}", f"filament_inserted_{local_index}")
+        sensor = _switch(stepper.get("runout_button"))
         inserted = state in (1, 2) if type(state) is int and state in (0, 1, 2) else None
-        if inserted is not None and sensor is not None and inserted == sensor:
+        if intake_observed:
+            inserted = intake
+        elif inserted is not None and sensor is not None and inserted == sensor:
             inserted = None
         elif inserted is None:
             saved = variables.get(key)
@@ -223,12 +262,17 @@ def parse_box_state(status):
         filament = raw.get("filament")
         if isinstance(filament, dict):
             filament = filament.get("filament") or filament.get("type")
+        live = _material(filament, raw.get("color"), raw.get("vendor"))
+        info = box_entry.get("filament_info")
+        if not raw and isinstance(info, list) and local_index < len(info):
+            info = _mapping(info[local_index])
+            live = _material(info.get("filament_str"), info.get("color_rgb_str"), info.get("vendor_str"))
         slots[number] = BoxSlot(
             inserted,
             _material(variables.get(f"filament_{key}"), variables.get(f"color_{key}"),
                       variables.get(f"vendor_{key}")),
-            _material(filament, raw.get("color"), raw.get("vendor")),
-            online,
+            live,
+            online, intake, path, sensor,
         )
 
     tool_slots = {}
@@ -237,7 +281,10 @@ def parse_box_state(status):
         if number is not None:
             tool_slots[index] = number
 
-    native_loaded = reported_slots.get("last_loaded")
+    extras = _mapping(status.get("box_extras"))
+    native_loaded = extras.get("loaded_slot")
+    if native_loaded is None:
+        native_loaded = reported_slots.get("last_loaded")
     loaded = native_loaded if native_loaded is not None else variables.get("last_load_slot")
     loaded_slot = slot_number(loaded, limit)
     active_slot = tool_slots.get(0) if "value_t0" in variables else loaded_slot
@@ -250,7 +297,7 @@ def parse_box_state(status):
     return BoxState(
         slots, tool_slots, active_slot, variables.get("value_t0") == "slot16",
         loaded_slot, native_loaded is not None, loaded == "slot16",
-        _switch(variables.get("auto_reload_detect")), backups,
+        _switch(variables.get("auto_reload_detect", controller.get("auto_reload_detect"))), backups,
     )
 
 
@@ -267,7 +314,10 @@ class BoxSnapshot:
     def value(self, field):
         value = self.status
         for name in field.split("."):
-            value = _mapping(value).get(name)
+            if isinstance(value, list) and name.isdecimal() and int(name) < len(value):
+                value = value[int(name)]
+            else:
+                value = _mapping(value).get(name)
         return value
 
     def task_fields(self):
@@ -288,6 +338,8 @@ class BoxSnapshot:
 
         if self.box is None:
             enable_field = "save_variables.variables.enable_box"
+            if self.value(enable_field) is None and self.value("multi_color_controller.enable_box") is not None:
+                enable_field = "multi_color_controller.enable_box"
             connected_field = "multi_color_controller.hardware.connected"
             enabled, connected = _switch(self.value(enable_field)), _switch(self.value(connected_field))
             if enabled is False or (enabled is None and connected is not True):
@@ -297,8 +349,14 @@ class BoxSnapshot:
             if not issues:
                 count_field = "multi_color_controller.hardware.box_count"
                 if "box_count" not in _mapping(self.value("multi_color_controller.hardware")):
-                    count_field = "save_variables.variables.box_count"
+                    count_field = ("multi_color_controller.box_count" if self.value("multi_color_controller.box_count") is not None
+                                   else "save_variables.variables.box_count")
                 block(count_field, "connected Box count is invalid")
+        else:
+            boxes = _extra_boxes(self.status)
+            if boxes and all(_switch(_mapping(entry).get("is_online")) is False for entry in boxes):
+                for index in range(len(boxes)):
+                    block(f"box_extras.boxes.{index}.is_online", "all detected Box units report offline")
 
         if idle:
             if self.value("webhooks.state") != "ready":
@@ -367,12 +425,18 @@ class BoxSnapshot:
         box = self.box
         visible = {slot_name(index) for index, slot in box.slots.items()
                    if slot.online is not False and slot.inserted is not False} if box else set()
+        sensor_slots = {slot_name(index) for index, slot in box.slots.items()
+                        if slot.online is not False and (slot_name(index) in visible
+                                                       or slot.filament_inserted is True)} if box else set()
         if box and (box.external_feed or box.selected_external):
             visible.add("slot16")
         observed = {name: _mapping(self.status[name]).copy() for name in DIAGNOSTIC_OBJECTS if name in self.status}
         for name in tuple(observed):
             if name.startswith("box_stepper "):
-                if name.removeprefix("box_stepper ") not in visible or observed[name].get("runout_button") is None:
+                if name.removeprefix("box_stepper ") not in sensor_slots:
+                    del observed[name]
+            elif (key := name.removeprefix("filament_switch_sensor ")) in SLOT_SENSOR_KEYS:
+                if f"slot{key.rsplit('_', 1)[1]}" not in sensor_slots:
                     del observed[name]
         controller = observed.get("multi_color_controller", {})
         controller.pop("task", None)
@@ -382,6 +446,9 @@ class BoxSnapshot:
                 if group in raw_slots:
                     controller["slots"][group] = _slot_entries(raw_slots[group], visible)
         extras = observed.get("box_extras", {})
+        for key in SLOT_SENSOR_KEYS:
+            if f"slot{key.rsplit('_', 1)[1]}" not in sensor_slots:
+                extras.pop(key, None)
         if "filament_info" in extras and isinstance(extras["filament_info"], dict):
             extras["filament_info"] = _slot_entries(extras["filament_info"], visible)
         if isinstance(extras.get("boxes"), list):
@@ -391,11 +458,14 @@ class BoxSnapshot:
                 if not entry or not box or _switch(entry.get("is_online")) is False:
                     continue
                 entry = entry.copy()
-                if isinstance(entry.get("filament_info"), list):
-                    entry["filament_info"] = {
-                        name: info for offset, info in enumerate(entry["filament_info"][:SLOTS_PER_BOX])
-                        if (name := slot_name(index * SLOTS_PER_BOX + offset + 1)) in visible
-                    }
+                for field in ("filament_info", "slots"):
+                    if isinstance(entry.get(field), list):
+                        entry[field] = {name: info for offset, info in enumerate(entry[field][:SLOTS_PER_BOX])
+                                        if (name := slot_name(index * SLOTS_PER_BOX + offset + 1)) in visible}
+                for offset in range(SLOTS_PER_BOX):
+                    if slot_name(index * SLOTS_PER_BOX + offset + 1) not in sensor_slots:
+                        entry.pop(f"box_inserted_{offset}", None)
+                        entry.pop(f"filament_inserted_{offset}", None)
                 entry = _prune_observed(entry)
                 if entry:
                     if "box_id" not in entry:
@@ -417,7 +487,7 @@ class BoxSnapshot:
             for number, slot in box.slots.items():
                 entry = {"physical_slot": number, "name": slot_name(number), "inserted": slot.inserted,
                          "live_material": dict(zip(MATERIAL_FIELDS, slot.live_material)),
-                         "saved_material": dict(zip(MATERIAL_FIELDS, slot.saved_material))}
+                         "saved_material": dict(zip(MATERIAL_FIELDS, slot.saved_material)), **slot.sensor_report()}
                 if slot.online is not None:
                     entry["online"] = slot.online
                 slots.append(entry)
@@ -429,8 +499,9 @@ class BoxSnapshot:
             "selected_external": box.selected_external if box else None,
             "tool_slots": {f"T{index}": number for index, number in box.tool_slots.items()} if box else {},
             "loaded_slot": box.loaded_slot if box else None, "loaded_confirmed": box.loaded_confirmed if box else None,
+            "toolhead_filament_detected": _switch(self.value(f"{TOOLHEAD_SENSOR}.filament_detected")),
             "external_feed": box.external_feed if box else None,
-            "auto_refill": _switch(self.value("save_variables.variables.auto_reload_detect")),
+            "auto_refill": box.auto_refill if box else _switch(self.value("save_variables.variables.auto_reload_detect")),
             "matching_backups": box.matching_backups if box else (),
             "configured_backups": box.configured_backups if box else None,
             "task": {key: value for key, (_, value) in self.task_fields().items()},
@@ -438,8 +509,11 @@ class BoxSnapshot:
         }
 
 
-def read_box_snapshot(printer):
-    result = printer.call("moonraker_objects_query", {"objects": DIAGNOSTIC_OBJECTS}, timeout=8)
+def read_box_snapshot(printer, *, extra_objects=None):
+    objects = DIAGNOSTIC_OBJECTS.copy()
+    for name, fields in (extra_objects or {}).items():
+        objects[name] = list(dict.fromkeys((*objects.get(name, ()), *fields)))
+    result = printer.call("moonraker_objects_query", {"objects": objects}, timeout=8)
     status = _mapping(result).get("status")
     if not isinstance(status, dict):
         raise JobError("Moonraker did not return QIDI Box status.")
@@ -486,6 +560,31 @@ def write_box_and_verify(printer, script, purpose, expected, *, timeout=15) -> B
 
 def save_variable(name, value):
     return f'SAVE_VARIABLE VARIABLE={name} VALUE="{value!r}"'
+
+
+def match_slot_metadata(printer, snapshot, target, source):
+    if snapshot.value("print_stats.state") != "standby":
+        raise JobError(f"Slot metadata alignment requires print_stats.state = standby. "
+                       f"Observed {_json_value(snapshot.value('print_stats.state'))}.")
+    if target == source:
+        raise JobError("Choose different source and target slots for metadata alignment.")
+    box = snapshot.require_ready(idle=True, action="slot metadata alignment")
+    require_inserted(box, target)
+    require_inserted(box, source)
+    original, replacement = box.slots[target], box.slots[source]
+    if any(a is not None and b is not None and a != b for a, b in zip(original.live_material, replacement.live_material)):
+        raise JobError(f"{slot_label(target)} and {slot_label(source)} report different live spool metadata. "
+                       "Check the physical spools and the Box material settings before copying saved values.")
+    if any(type(value) is not int for value in replacement.saved_material):
+        raise JobError(f"{slot_label(source)} needs verified saved filament, color, and vendor catalog IDs.")
+    variables = {f"{field}_{slot_name(target)}": value for field, value in zip(MATERIAL_FIELDS, replacement.saved_material)}
+    updates = [save_variable(key, value) for key, value in variables.items()
+               if snapshot.value(f"save_variables.variables.{key}") != value]
+    if not updates:
+        return box
+    expected = {f"save_variables.variables.{key}": value for key, value in variables.items()}
+    expected["print_stats.state"] = "standby"
+    return write_box_and_verify(printer, "\n".join(updates), f"saved metadata for {slot_label(target)}", expected)
 
 
 def require_inserted(box, number):
