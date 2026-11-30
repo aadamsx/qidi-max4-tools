@@ -17,7 +17,7 @@ from print_max4 import CURL, ORCA, WORKSPACE, JobError, Printer, format_measurem
 from qidi_box import (
     BACKUP_VARIABLE, BOX_OBJECTS, add_preflight_options, box_requirements, parse_box_state,
     physical_slot, read_box_snapshot, require_backups, require_inserted, save_variable,
-    slot_label, slot_name, write_box_and_verify,
+    slot_label, slot_name, task_step_name, write_box_and_verify,
 )
 
 
@@ -161,14 +161,25 @@ def box_job(args):
         print("Box inventory unavailable.")
     for slot in report["slots"]:
         inserted = {True: "inserted", False: "empty", None: "unconfirmed"}[slot["inserted"]]
+        if slot.get("online") is False:
+            inserted = "offline"
         materials = []
-        for kind in ("live", "saved"):
-            fields = slot[f"{kind}_material"]
-            values = ", ".join(f"{name}={json.dumps(value)}" for name, value in fields.items() if value is not None)
-            if values:
-                materials.append(f"{kind} {values}")
+        if inserted != "empty":
+            for kind in ("live", "saved"):
+                fields = slot[f"{kind}_material"]
+                values = ", ".join(f"{name}={json.dumps(value)}" for name, value in fields.items() if value is not None)
+                if values:
+                    materials.append(f"{kind} {values}")
         suffix = f" ({' | '.join(materials)})" if materials else ""
         print(f"{slot_label(slot['physical_slot']):<16}{inserted}{suffix}")
+    task = report["task"]
+    if queue := task.get("current_queue"):
+        queue_text = " -> ".join(history_text(task_step_name(item)) if task_step_name(item) else json.dumps(item)
+                                 for item in queue) if isinstance(queue, list) else json.dumps(queue)
+        print(f"{'Box task queue':<16}{queue_text}")
+    if step := task.get("current_step"):
+        step_text = history_text(task_step_name(step)) if task_step_name(step) else json.dumps(step)
+        print(f"{'Box task step':<16}{step_text}")
     print("Firmware state")
     print(snapshot.details(report["blockers"]))
     return 0
@@ -446,6 +457,10 @@ def backup_job(args):
                                    {f"save_variables.variables.{BACKUP_VARIABLE}": slots})
         require_backups(box, numbers)
     show_box(box)
+    candidates = {index for index, slot in box.slots.items() if index != box.active_slot and slot.inserted is True}
+    candidates.update(box.configured_backups or ())
+    for number in numbers or sorted(candidates):
+        print(box.backup_comparison(number))
     return 0
 
 

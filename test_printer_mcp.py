@@ -41,6 +41,27 @@ class PrinterMcpCliTests(unittest.TestCase):
         popen.assert_not_called()
 
     @patch("subprocess.Popen")
+    def test_box_exposes_the_same_compact_busy_report_as_the_cli(self, popen):
+        from test_qidi import FakeBox, invoke as invoke_qidi, set_box_busy
+
+        box = FakeBox()
+        set_box_busy(box)
+        box.status["box_stepper slot1"] = {"runout_button": None}
+
+        with patch("qidi.Printer", return_value=box):
+            expected = invoke_qidi("box", "--json")
+            bridge = invoke("box")
+
+        self.assertEqual(bridge, expected)
+        self.assertEqual((bridge[0], bridge[2]), (0, ""))
+        report = json.loads(bridge[1])
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["task"]["current_queue"], ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"])
+        self.assertNotIn("box_stepper slot1", report["observed"])
+        self.assertFalse(box.scripts)
+        popen.assert_not_called()
+
+    @patch("subprocess.Popen")
     @patch("qidi.main")
     def test_box_help_and_argument_errors_do_not_make_requests(self, qidi_main, popen):
         code, output, errors = invoke("box", "--help")

@@ -13,6 +13,13 @@ class JobError(Exception):
 SLOTS_PER_BOX = 4
 FIRMWARE_SLOTS = 16
 BACKUP_VARIABLE = "qidi_tools_backup_slots"
+MATERIAL_FIELDS = ("filament", "color", "vendor")
+TASK_ALIASES = {
+    "current_step": ("current_step", "step"),
+    "current_queue": ("current_queue", "queue"),
+    "flow_id": ("flow_id",),
+    "is_paused": ("is_paused",),
+}
 BOX_OBJECTS = {
     "save_variables": ["variables"],
     "multi_color_controller": ["hardware", "operation", "slots", "system"],
@@ -33,7 +40,6 @@ CONTEXT_FIELDS = (
     "multi_color_controller.hardware.connected", "multi_color_controller.hardware.box_count",
     "multi_color_controller.system.ready", "multi_color_controller.operation.operate_state",
     "multi_color_controller.operation.is_waiting_user", "multi_color_controller.operation.error",
-    "multi_color_controller.task.queue", "multi_color_controller.task.step", "multi_color_controller.task.flow_id",
     "box_extras.is_tool_change", "box_extras.box_button_state", "box_extras.operation.operate_state",
     "box_extras.box_warning_info",
 )
@@ -88,11 +94,36 @@ def _material(filament, color, vendor):
     return (_identity_field(filament), color_value, _identity_field(vendor, allow_zero=True))
 
 
+def _extra_boxes(status):
+    boxes = _mapping(status.get("box_extras")).get("boxes")
+    return boxes[:FIRMWARE_SLOTS // SLOTS_PER_BOX] if isinstance(boxes, list) else []
+
+
+def _prune_observed(value):
+    if not isinstance(value, dict):
+        return value
+    values = {key: _prune_observed(item) for key, item in value.items()}
+    return {key: item for key, item in values.items() if item not in (None, "", {}, [])}
+
+
+def _slot_entries(values, visible):
+    return {key: value for key, value in _mapping(values).items()
+            if not re.fullmatch(r"slot[0-9]+", key) or key in visible}
+
+
+def task_step_name(value):
+    if isinstance(value, dict):
+        value = next((value[key] for key in ("name", "step_name", "step", "kind", "command", "action")
+                      if isinstance(value.get(key), str)), None)
+    return value if isinstance(value, str) else None
+
+
 @dataclass(frozen=True)
 class BoxSlot:
     inserted: bool | None
     saved_material: tuple
     live_material: tuple
+    online: bool | None
 
 
 @dataclass(frozen=True)
@@ -113,20 +144,41 @@ class BoxState:
 
     @property
     def matching_backups(self):
-        active = self.slots.get(self.active_slot)
+        return tuple(number for number in self.slots if self.backup_problem(number) is None)
+
+    def backup_problem(self, number):
+        active, candidate = self.slots.get(self.active_slot), self.slots.get(number)
+        if candidate is None:
+            return "outside the detected QIDI Box slot range"
+        if number == self.active_slot:
+            return "is the active slot"
+        if candidate.online is False:
+            return "Box is offline"
+        if candidate.inserted is not True:
+            return "inserted filament is unconfirmed" if candidate.inserted is None else "slot is empty"
         if active is None or active.inserted is not True:
-            return ()
-        matches = []
-        for number, candidate in self.slots.items():
-            if number == self.active_slot or candidate.inserted is not True:
-                continue
-            saved = tuple((left, right) for left, right in zip(active.saved_material, candidate.saved_material)
-                          if left is not None and right is not None)
-            live = tuple((left, right) for left, right in zip(active.live_material, candidate.live_material)
-                         if left is not None and right is not None)
-            if (len(saved) == 3 or len(live) == 3) and all(left == right for left, right in saved + live):
-                matches.append(number)
-        return tuple(matches)
+            return "the active spool could not be confirmed"
+        pairs = [tuple((left, right) for left, right in zip(getattr(active, kind), getattr(candidate, kind))
+                       if left is not None and right is not None) for kind in ("live_material", "saved_material")]
+        if any(left != right for group in pairs for left, right in group):
+            return "filament, color, or vendor differs"
+        if not any(len(group) == len(MATERIAL_FIELDS) for group in pairs):
+            return "filament, color, and vendor could not all be confirmed"
+        return None
+
+    def backup_comparison(self, number):
+        problem = self.backup_problem(number)
+        active, candidate = self.slots.get(self.active_slot), self.slots.get(number)
+        reference = f"active {slot_label(self.active_slot)}" if active is not None else "unconfirmed active slot"
+        lines = [f"{slot_label(number)} vs {reference} ({problem or 'matches'})"]
+        if active is not None and candidate is not None and number != self.active_slot:
+            for source in ("live", "saved"):
+                left, right = (getattr(slot, f"{source}_material") for slot in (active, candidate))
+                if any(value is not None for value in left + right):
+                    fields = ", ".join(f"{key}={_json_value(a)} vs {key}={_json_value(b)}"
+                                       for key, a, b in zip(MATERIAL_FIELDS, left, right))
+                    lines.append(f"  {source} (active vs candidate) {fields}")
+        return "\n".join(lines)
 
 
 def parse_box_state(status):
@@ -141,13 +193,21 @@ def parse_box_state(status):
     count = hardware.get("box_count", variables.get("box_count", 1))
     if type(count) is not int or not 1 <= count <= FIRMWARE_SLOTS // SLOTS_PER_BOX:
         return None
-    limit = count * SLOTS_PER_BOX
+    extra_boxes = _extra_boxes(status)
+    online_indices = [index + 1 for index, entry in enumerate(extra_boxes)
+                      if _switch(_mapping(entry).get("is_online")) is True]
+    limit = max([count, *online_indices]) * SLOTS_PER_BOX
     reported_slots = _mapping(controller.get("slots"))
     states = _mapping(reported_slots.get("states"))
     materials = _mapping(reported_slots.get("materials"))
     slots = {}
     for number in range(1, limit + 1):
         key = slot_name(number)
+        box_index = (number - 1) // SLOTS_PER_BOX
+        online = _switch(_mapping(extra_boxes[box_index]).get("is_online")) if box_index < len(extra_boxes) else None
+        if online is False:
+            slots[number] = BoxSlot(None, (None,) * 3, (None,) * 3, online)
+            continue
         state = states.get(key)
         sensor = _switch(_mapping(status.get(f"box_stepper {key}")).get("runout_button"))
         inserted = state in (1, 2) if type(state) is int and state in (0, 1, 2) else None
@@ -168,6 +228,7 @@ def parse_box_state(status):
             _material(variables.get(f"filament_{key}"), variables.get(f"color_{key}"),
                       variables.get(f"vendor_{key}")),
             _material(filament, raw.get("color"), raw.get("vendor")),
+            online,
         )
 
     tool_slots = {}
@@ -208,6 +269,16 @@ class BoxSnapshot:
         for name in field.split("."):
             value = _mapping(value).get(name)
         return value
+
+    def task_fields(self):
+        raw = _mapping(self.value("multi_color_controller.task"))
+        fields = {}
+        for key, aliases in TASK_ALIASES.items():
+            for name in aliases:
+                if raw.get(name) is not None:
+                    fields[key] = (f"multi_color_controller.task.{name}", raw[name])
+                    break
+        return fields
 
     def blockers(self, *, idle=True):
         issues = []
@@ -254,12 +325,24 @@ class BoxSnapshot:
             block("box_extras.is_tool_change", "Box tool change is still active")
         if self.value("box_extras.box_button_state"):
             block("box_extras.box_button_state", "Box reports an active operation")
-        if self.value("multi_color_controller.task.queue"):
-            block("multi_color_controller.task.queue", "Box task queue is still running")
+        task = self.task_fields()
+        if queue := task.get("current_queue"):
+            if queue[1]:
+                block(queue[0], "Box task queue is still running")
+        if paused := task.get("is_paused"):
+            if _switch(paused[1]) is True:
+                block(paused[0], "Box task is paused")
+        if step := task.get("current_step"):
+            name = task_step_name(step[1])
+            # A named Box operation is evidence of activity. Step indices can outlive the queue.
+            if name and name.strip().upper().startswith("BOX_") and name.strip().upper() not in {
+                "BOX_IDLE", "BOX_NONE", "BOX_READY", "BOX_DONE", "BOX_END", "BOX_COMPLETE", "BOX_FINISHED",
+            }:
+                block(step[0], "Box task is executing a step")
         return issues
 
     def context(self):
-        return {field: self.value(field) for field in CONTEXT_FIELDS}
+        return {**{field: self.value(field) for field in CONTEXT_FIELDS}, **dict(self.task_fields().values())}
 
     def details(self, blockers):
         lines = [f"  {issue['field']} = {_json_value(issue['value'])} ({issue['reason']})" for issue in blockers]
@@ -280,23 +363,64 @@ class BoxSnapshot:
         # Existing read-only commands can still show a connected Box during movement.
         return self.box if self.box is not None else self.require_ready(idle=False, action="inspection")
 
-    def report(self):
+    def observed(self):
         box = self.box
-        observed = {name: self.status[name] for name in DIAGNOSTIC_OBJECTS if name in self.status}
+        visible = {slot_name(index) for index, slot in box.slots.items()
+                   if slot.online is not False and slot.inserted is not False} if box else set()
+        if box and (box.external_feed or box.selected_external):
+            visible.add("slot16")
+        observed = {name: _mapping(self.status[name]).copy() for name in DIAGNOSTIC_OBJECTS if name in self.status}
+        for name in tuple(observed):
+            if name.startswith("box_stepper "):
+                if name.removeprefix("box_stepper ") not in visible or observed[name].get("runout_button") is None:
+                    del observed[name]
+        controller = observed.get("multi_color_controller", {})
+        controller.pop("task", None)
+        if raw_slots := _mapping(controller.get("slots")):
+            controller["slots"] = _slot_entries(raw_slots, visible)
+            for group in ("states", "materials"):
+                if group in raw_slots:
+                    controller["slots"][group] = _slot_entries(raw_slots[group], visible)
+        extras = observed.get("box_extras", {})
+        if "filament_info" in extras and isinstance(extras["filament_info"], dict):
+            extras["filament_info"] = _slot_entries(extras["filament_info"], visible)
+        if isinstance(extras.get("boxes"), list):
+            extras["boxes"] = []
+            for index, entry in enumerate(_extra_boxes(self.status)):
+                entry = _mapping(entry)
+                if not entry or not box or _switch(entry.get("is_online")) is False:
+                    continue
+                entry = entry.copy()
+                if isinstance(entry.get("filament_info"), list):
+                    entry["filament_info"] = {
+                        name: info for offset, info in enumerate(entry["filament_info"][:SLOTS_PER_BOX])
+                        if (name := slot_name(index * SLOTS_PER_BOX + offset + 1)) in visible
+                    }
+                entry = _prune_observed(entry)
+                if entry:
+                    if "box_id" not in entry:
+                        entry["box_index"] = index
+                    extras["boxes"].append(entry)
         variables = _mapping(self.value("save_variables.variables"))
         retained = {"enable_box", "box_count", "auto_reload_detect", "last_load_slot", "slot_sync", BACKUP_VARIABLE}
-        for index in range(FIRMWARE_SLOTS):
-            name = slot_name(index + 1)
-            retained.update((name, f"filament_{name}", f"color_{name}", f"vendor_{name}", f"value_t{index}"))
+        retained.update(f"value_t{index}" for index in range(FIRMWARE_SLOTS))
+        for name in visible:
+            retained.update((name, f"filament_{name}", f"color_{name}", f"vendor_{name}"))
         if "save_variables" in observed:
             observed["save_variables"] = {"variables": {key: value for key, value in variables.items() if key in retained}}
+        return _prune_observed(observed)
+
+    def report(self):
+        box = self.box
         slots = []
         if box:
             for number, slot in box.slots.items():
-                keys = ("filament", "color", "vendor")
-                slots.append({"physical_slot": number, "name": slot_name(number), "inserted": slot.inserted,
-                              "live_material": dict(zip(keys, slot.live_material)),
-                              "saved_material": dict(zip(keys, slot.saved_material))})
+                entry = {"physical_slot": number, "name": slot_name(number), "inserted": slot.inserted,
+                         "live_material": dict(zip(MATERIAL_FIELDS, slot.live_material)),
+                         "saved_material": dict(zip(MATERIAL_FIELDS, slot.saved_material))}
+                if slot.online is not None:
+                    entry["online"] = slot.online
+                slots.append(entry)
         blockers = self.blockers()
         return {
             "eventtime": self.eventtime,
@@ -306,10 +430,11 @@ class BoxSnapshot:
             "tool_slots": {f"T{index}": number for index, number in box.tool_slots.items()} if box else {},
             "loaded_slot": box.loaded_slot if box else None, "loaded_confirmed": box.loaded_confirmed if box else None,
             "external_feed": box.external_feed if box else None,
-            "auto_refill": _switch(variables.get("auto_reload_detect")),
+            "auto_refill": _switch(self.value("save_variables.variables.auto_reload_detect")),
             "matching_backups": box.matching_backups if box else (),
             "configured_backups": box.configured_backups if box else None,
-            "observed": observed,
+            "task": {key: value for key, (_, value) in self.task_fields().items()},
+            "observed": self.observed(),
         }
 
 
@@ -366,18 +491,16 @@ def save_variable(name, value):
 def require_inserted(box, number):
     if number not in box.slots:
         raise JobError(f"Physical slot {number} is outside the connected QIDI Box range 1–{len(box.slots)}.")
+    if box.slots[number].online is False:
+        raise JobError(f"{slot_label(number)} is on an offline QIDI Box.")
     if box.slots[number].inserted is not True:
         raise JobError(f"Could not confirm inserted filament in {slot_label(number)}.")
 
 
 def require_backups(box, numbers):
-    for number in numbers:
-        require_inserted(box, number)
-        if number not in box.matching_backups:
-            raise JobError(
-                f"{slot_label(number)} does not match the selected spool's filament, color, and vendor "
-                "or is the active slot."
-            )
+    failures = [box.backup_comparison(number) for number in numbers if box.backup_problem(number) is not None]
+    if failures:
+        raise JobError("Backup compatibility check failed.\n" + "\n".join(failures))
 
 
 @dataclass(frozen=True)
@@ -432,7 +555,12 @@ def require_box_preflight(printer, requirements, *, starting=False):
             if box.configured_backups:
                 matches = tuple(number for number in matches if number in box.configured_backups)
             if not matches:
-                raise JobError("No eligible inserted backup matches the active spool's filament, color, and vendor.")
+                candidates = box.configured_backups or [number for number, slot in box.slots.items()
+                                                        if number != box.active_slot and slot.inserted is True]
+                details = [box.backup_comparison(number) for number in candidates]
+                raise JobError("\n".join([
+                    "No eligible inserted backup matches the active spool's filament, color, and vendor.", *details,
+                ]))
     except (JobError, OSError) as error:
         raise JobError(f"QIDI Box preflight failed. {error}") from error
     return box

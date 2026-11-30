@@ -132,6 +132,24 @@ class FakeBox:
         return {"ok": True}
 
 
+def set_box_busy(box):
+    """Set the controller snapshot used by the busy report test and guide."""
+    box.status["print_stats"] = {"state": "printing"}
+    box.status["print_stats_manager"] = {"main_status": "filament_load_6"}
+    box.status["virtual_sdcard"] = {"is_active": True}
+    box.status["multi_color_controller"]["task"] = {
+        "current_step": "BOX_CUT",
+        "current_queue": ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"],
+        "flow_id": "load-17",
+        "is_paused": True,
+    }
+    box.status["box_extras"] = {
+        "is_tool_change": True,
+        "operation": {"operate_state": 2},
+        "box_warning_info": {"message": "Feed path blocked"},
+    }
+
+
 class ParserTests(unittest.TestCase):
     def test_project_option_on_either_side_of_subcommand(self):
         parser = qidi.build_parser()
@@ -525,7 +543,7 @@ class BoxCommandTests(unittest.TestCase):
         code, output, error = invoke("backup")
         self.assertEqual((code, error), (0, ""))
         matching = "\n".join(line for line in output.splitlines()
-                             if "matching" in line.lower() or "backup slots" in line.lower())
+                             if line.startswith("Backup slots"))
         self.assertIn("slot1", matching)
         self.assertNotIn("slot2", matching)  # Different vendor despite the same filament/color.
         self.assertNotIn("slot3", matching)  # Same identity but the spool is absent.
@@ -541,7 +559,7 @@ class BoxCommandTests(unittest.TestCase):
                 metadata[field] = value
                 code, output, error = invoke("backup")
                 self.assertEqual((code, error), (0, ""))
-                self.assertNotIn("slot1", output)
+                self.assertNotRegex(output, r"(?m)^Backup slots.*slot1")
                 self.assertNotEqual(invoke("backup", "2")[0], 0)
                 self.assertFalse(box.scripts)
 
@@ -562,7 +580,7 @@ class BoxCommandTests(unittest.TestCase):
         code, output, error = invoke("backup")
 
         self.assertEqual((code, error), (0, ""))
-        self.assertNotIn("slot1", output)
+        self.assertNotRegex(output, r"(?m)^Backup slots.*slot1")
         self.assertNotEqual(invoke("backup", "2")[0], 0)
         self.assertFalse(self.box.scripts)
 
@@ -614,6 +632,23 @@ class BoxCommandTests(unittest.TestCase):
                 self.assertIn("slot", error.lower())
         self.assertFalse(self.box.scripts)
 
+    def test_backup_discovery_and_rejection_show_saved_material_values(self):
+        self.box.variables.update(color_slot0=2, color_slot1=20)
+
+        code, output, error = invoke("backup")
+
+        self.assertEqual((code, error), (0, ""))
+        self.assertNotRegex(output, r"(?m)^Backup slots.*slot1")
+        for detail in ("slot0", "slot1", "filament=7", "color=2", "color=20", "vendor=0"):
+            self.assertIn(detail, output)
+
+        code, _, error = invoke("backup", "2")
+
+        self.assertEqual(code, 1)
+        for detail in ("slot0", "slot1", "filament=7", "color=2", "color=20", "vendor=0"):
+            self.assertIn(detail, error)
+        self.assertFalse(self.box.scripts)
+
     def test_refill_status_and_toggle_verify_saved_state(self):
         code, output, error = invoke("refill")
         self.assertEqual((code, error), (0, ""))
@@ -646,17 +681,7 @@ class BoxDiagnosticTests(unittest.TestCase):
         self.enterContext(patch.object(qidi, "Printer", return_value=self.box))
 
     def set_busy(self):
-        self.box.status["print_stats"] = {"state": "printing"}
-        self.box.status["print_stats_manager"] = {"main_status": "filament_load_6"}
-        self.box.status["virtual_sdcard"] = {"is_active": True}
-        self.box.status["multi_color_controller"]["task"] = {
-            "queue": [{"kind": "feed"}], "step": "verify_slot", "flow_id": "load-17",
-        }
-        self.box.status["box_extras"] = {
-            "is_tool_change": True,
-            "operation": {"operate_state": 2},
-            "box_warning_info": {"message": "Feed path blocked"},
-        }
+        set_box_busy(self.box)
 
     def test_json_reports_slot_inventory_matches_and_selected_firmware_values(self):
         self.box.variables.update(qidi_tools_backup_slots=["slot1"], auto_reload_detect=1,
@@ -681,6 +706,64 @@ class BoxDiagnosticTests(unittest.TestCase):
         self.assertNotIn("unrelated_setting", json.dumps(report["observed"]["save_variables"]))
         self.assertEqual(report["observed"]["multi_color_controller"]["slots"]["last_loaded"], "slot0")
 
+    def test_json_prunes_offline_boxes_empty_slots_and_unpopulated_objects(self):
+        self.box.status["box_extras"] = {
+            "boxes": [{"is_online": 1, "box_id": 0}, {"is_online": 0, "box_id": 1}],
+            "operation": {},
+            "filament_info": None,
+        }
+        self.box.status["print_stats_manager"] = {"main_status": None}
+        self.box.status["box_stepper slot0"] = {"runout_button": 0}
+        self.box.status["box_stepper slot1"] = {"runout_button": None}
+        self.box.status["box_stepper slot2"] = {}
+        self.box.status["box_stepper slot3"] = {"runout_button": 1}
+        self.box.slots["states"]["slot4"] = 0
+        self.box.slots["materials"]["slot4"] = deepcopy(self.box.slots["materials"]["slot0"])
+        self.box.variables.update(slot4=0, filament_slot4=7, color_slot4=3, vendor_slot4=0)
+
+        code, output, error = invoke("box", "--json")
+
+        self.assertEqual((code, error), (0, ""))
+        report = json.loads(output)
+        self.assertTrue(report["ready"])
+        observed = report["observed"]
+        self.assertEqual(observed["box_stepper slot0"], {"runout_button": 0})
+        self.assertTrue(all(f"box_stepper slot{index}" not in observed for index in (1, 2, 3, 4)))
+        self.assertNotIn("print_stats_manager", observed)
+        self.assertEqual(observed["box_extras"]["boxes"], [{"is_online": 1, "box_id": 0}])
+        self.assertNotIn("operation", observed["box_extras"])
+        self.assertNotIn("filament_info", observed["box_extras"])
+        for index in (3, 4):
+            slot = f"slot{index}"
+            for group in ("states", "materials"):
+                self.assertNotIn(slot, observed["multi_color_controller"]["slots"][group])
+            self.assertTrue(all(f"{prefix}_{slot}" not in observed["save_variables"]["variables"]
+                                for prefix in ("filament", "color", "vendor")))
+        self.assertEqual(len(report["slots"]), 4)
+        self.assertIs(report["slots"][3]["inserted"], False)
+        self.assertIs(observed["virtual_sdcard"]["is_active"], False)
+        self.assertFalse(self.box.scripts)
+
+    def test_json_preserves_slot_ids_after_pruning_an_offline_middle_box(self):
+        box = FakeBox(box_count=3)
+        box.status["box_extras"] = {"boxes": [{"is_online": 1}, {"is_online": 0}, {"is_online": 1}]}
+        box.status["box_stepper slot4"] = {"runout_button": 0}
+        box.status["box_stepper slot8"] = {"runout_button": 0}
+
+        with patch.object(qidi, "Printer", return_value=box):
+            code, output, error = invoke("box", "--json")
+
+        self.assertEqual((code, error), (0, ""))
+        report = json.loads(output)
+        observed = report["observed"]
+        self.assertNotIn("box_stepper slot4", observed)
+        self.assertIn("box_stepper slot8", observed)
+        self.assertNotIn("slot4", observed["multi_color_controller"]["slots"]["states"])
+        self.assertIn("slot8", observed["multi_color_controller"]["slots"]["states"])
+        self.assertNotIn(5, report["matching_backups"])
+        self.assertIn(9, report["matching_backups"])
+        self.assertFalse(box.scripts)
+
     def test_json_reports_all_busy_sources_in_one_read_only_snapshot(self):
         self.set_busy()
         code, output, error = invoke("box", "--json")
@@ -695,14 +778,21 @@ class BoxDiagnosticTests(unittest.TestCase):
             ("print_stats.state", "printing"),
             ("print_stats_manager.main_status", "filament_load_6"),
             ("virtual_sdcard.is_active", True),
-            ("multi_color_controller.task.queue", [{"kind": "feed"}]),
+            ("multi_color_controller.task.current_queue", ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"]),
+            ("multi_color_controller.task.is_paused", True),
             ("box_extras.is_tool_change", True),
             ("box_extras.operation.operate_state", 2),
         ):
             with self.subTest(field=field):
                 self.assertEqual(blockers[field], value)
         self.assertTrue(all(item["reason"] for item in report["blockers"]))
-        self.assertEqual(report["observed"]["multi_color_controller"]["task"]["flow_id"], "load-17")
+        self.assertEqual(report["task"], {
+            "current_step": "BOX_CUT",
+            "current_queue": ["BOX_CUT", "BOX_UNLOAD", "BOX_LOAD"],
+            "flow_id": "load-17",
+            "is_paused": True,
+        })
+        self.assertNotIn("task", report["observed"]["multi_color_controller"])
         self.assertEqual(report["observed"]["box_extras"]["box_warning_info"], {"message": "Feed path blocked"})
 
     def test_human_diagnostics_show_inventory_and_active_task_context(self):
@@ -711,8 +801,23 @@ class BoxDiagnosticTests(unittest.TestCase):
 
         self.assertEqual((code, error), (0, ""))
         self.assertFalse(self.box.scripts)
-        for detail in ("slot0", "PLA Basic", "print_stats_manager.main_status", "filament_load_6", "load-17"):
+        for detail in ("slot0", "PLA Basic", "print_stats_manager.main_status", "filament_load_6", "load-17",
+                       "BOX_CUT -> BOX_UNLOAD -> BOX_LOAD"):
             self.assertIn(detail, output)
+
+    def test_step_only_or_paused_controller_tasks_block_metadata_changes(self):
+        for field, value in (("current_step", "BOX_LOAD"), ("is_paused", True)):
+            with self.subTest(field=field):
+                self.box.status["multi_color_controller"]["task"] = {field: value}
+                code, output, error = invoke("box", "--json")
+                self.assertEqual((code, error), (0, ""))
+                report = json.loads(output)
+                self.assertFalse(report["ready"])
+                self.assertEqual(report["task"][field], value)
+                blockers = {item["field"]: item["value"] for item in report["blockers"]}
+                self.assertEqual(blockers[f"multi_color_controller.task.{field}"], value)
+                self.assertEqual(invoke("backup", "--clear")[0], 1)
+        self.assertFalse(self.box.scripts)
 
     def test_compact_inspection_commands_still_work_during_a_box_task(self):
         self.set_busy()
@@ -808,8 +913,26 @@ class BoxDiagnosticTests(unittest.TestCase):
         report = json.loads(output)
         self.assertTrue(report["ready"])
         self.assertEqual(report["blockers"], [])
-        self.assertEqual(report["observed"]["multi_color_controller"]["task"]["flow_id"], "previous-load")
+        self.assertEqual(report["task"]["flow_id"], "previous-load")
+        self.assertEqual(report["task"]["current_step"], "finished")
+        self.assertNotIn("task", report["observed"]["multi_color_controller"])
         self.assertEqual(invoke("slot", "2")[0], 0)
+
+    def test_legacy_active_task_aliases_are_normalized_in_the_report(self):
+        self.box.status["multi_color_controller"]["task"] = {
+            "step": "BOX_UNLOAD", "queue": ["BOX_LOAD"], "flow_id": "unload-3",
+        }
+
+        code, output, error = invoke("box", "--json")
+
+        self.assertEqual((code, error), (0, ""))
+        report = json.loads(output)
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["task"]["current_step"], "BOX_UNLOAD")
+        self.assertEqual(report["task"]["current_queue"], ["BOX_LOAD"])
+        self.assertEqual(report["task"]["flow_id"], "unload-3")
+        self.assertNotIn("task", report["observed"]["multi_color_controller"])
+        self.assertFalse(self.box.scripts)
 
     def test_mutations_report_all_observed_blockers_without_sending_gcode(self):
         self.set_busy()
@@ -819,7 +942,7 @@ class BoxDiagnosticTests(unittest.TestCase):
                 code, _, error = invoke(*arguments)
                 self.assertEqual(code, 1)
                 for detail in ("print_stats.state", "printing", "print_stats_manager.main_status", "filament_load_6",
-                               "virtual_sdcard.is_active", "multi_color_controller.task.queue", "verify_slot",
+                               "virtual_sdcard.is_active", "multi_color_controller.task.current_queue", "BOX_CUT",
                                "load-17", "box_extras.is_tool_change", "box_extras.operation.operate_state",
                                "box_extras.box_warning_info", "Feed path blocked", "qidi box --json"):
                     self.assertIn(detail, error)
@@ -882,8 +1005,22 @@ class BoxPreflightTests(unittest.TestCase):
         box = FakeBox()
         for required in (3, 4):
             with self.subTest(required=required):
-                with self.assertRaisesRegex(qidi.JobError, "QIDI Box preflight failed.*Slot"):
+                with self.assertRaises(qidi.JobError) as failure:
                     require_box_preflight(box, BoxRequirements(backups=(required,)))
+                self.assertIn("QIDI Box preflight failed", str(failure.exception))
+                self.assertIn(f"Slot {required}", str(failure.exception))
+        self.assertFalse(box.scripts)
+
+    def test_backup_preflight_explains_color_difference_from_selected_target(self):
+        box = FakeBox()
+        box.variables.update(value_t0="slot1", color_slot1=2, color_slot2=20, vendor_slot2=0)
+        box.slots["materials"]["slot2"]["vendor"] = "Generic"
+
+        with self.assertRaises(qidi.JobError) as failure:
+            require_box_preflight(box, BoxRequirements(slot=2, backups=(3,)))
+
+        for detail in ("QIDI Box preflight failed", "slot1", "slot2", "color=2", "color=20", "vendor=0"):
+            self.assertIn(detail, str(failure.exception))
         self.assertFalse(box.scripts)
 
     def test_refill_requires_explicit_on_and_an_eligible_configured_slot(self):
@@ -895,8 +1032,10 @@ class BoxPreflightTests(unittest.TestCase):
                     require_box_preflight(box, BoxRequirements(refill=True))
 
         box.variables.update(auto_reload_detect=1, qidi_tools_backup_slots=["slot2"])
-        with self.assertRaisesRegex(qidi.JobError, "No eligible inserted backup"):
+        with self.assertRaisesRegex(qidi.JobError, "No eligible inserted backup") as failure:
             require_box_preflight(box, BoxRequirements(refill=True))
+        for value in ('vendor="Generic"', 'vendor="QIDI"'):
+            self.assertIn(value, str(failure.exception))
         self.assertFalse(box.scripts)
 
 
