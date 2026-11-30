@@ -7,6 +7,7 @@ from decimal import Decimal
 from itertools import count
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from qidi_objects import exclude_object, read_objects, show_objects
 
 TOOLS = WORKSPACE / "tools"
 DEFAULT_RECIPE = "max4-auto-slice.toml"
+DEFAULT_WATCH_INTERVAL = 60
 CHAMBER_HEATER = "heater_generic chamber"
 CHAMBER_SENSOR = "temperature_sensor chamber"
 CHAMBER_LIMIT_MACRO = "gcode_macro heater_temp_limit"
@@ -326,9 +328,24 @@ def watch_temperature(actual, target):
     return f"{format_measurement(actual, '')}/{format_measurement(target, ' °C')}"
 
 
-def watch_job(args):
-    from qidi_resume import console_messages, console_tail, number
+def watch_warnings(job, firmware_message, box_warning):
+    messages = []
+    for value in (job.get("message"), firmware_message):
+        if isinstance(value, str) and (message := value.strip()) and message != "Printer is ready":
+            messages.append(history_text(message))
+    if box_warning:
+        if isinstance(box_warning, str):
+            detail = history_text(box_warning)
+        else:
+            detail = json.dumps(box_warning, sort_keys=True, separators=(",", ":"))
+        messages.append(f"QIDI Box {detail}")
+    return tuple(dict.fromkeys(messages))
 
+
+def watch_job(args):
+    from qidi_resume import box_warning, console_messages, console_tail, number
+
+    interval = resolve_watch_interval(args.interval)
     objects = {
         **HISTORY_OBJECTS,
         "print_stats": [*HISTORY_OBJECTS["print_stats"], "message"],
@@ -336,10 +353,13 @@ def watch_job(args):
         **{key: LIVE_OBJECTS[key] for key in ("extruder", "heater_bed")},
         **CHAMBER_OBJECTS,
         TOOLHEAD_SENSOR: ["filament_detected"],
+        "multi_color_controller": ["box_warning_info"],
+        "box_extras": ["box_warning_info"],
     }
     printer = Printer()
     filename, elapsed = "", None
     last_summary = ""
+    previous = None
     for poll in count(1):
         status = query_objects(printer, objects)
         job = status.get("print_stats")
@@ -360,38 +380,43 @@ def watch_job(args):
         elapsed = duration
 
         progress = format_measurement(object_value(status, "virtual_sdcard", "progress"), "%", 100)
-        nozzle = watch_temperature(object_value(status, "extruder", "temperature"),
-                                   object_value(status, "extruder", "target"))
-        bed = watch_temperature(object_value(status, "heater_bed", "temperature"),
-                                object_value(status, "heater_bed", "target"))
-        chamber = watch_temperature(*chamber_readings(status))
         filament = object_value(status, TOOLHEAD_SENSOR, "filament_detected")
         sensor = "unavailable"
         if type(filament) in (bool, int) and filament in (0, 1):
             sensor = "detected" if filament else "clear"
-        timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
         label = history_text(state)
-        print(f"{timestamp} | Progress {progress} | Print state {label} | Nozzle {nozzle} | "
-              f"Bed {bed} | Chamber {chamber} | Toolhead sensor {sensor}", flush=True)
+        klipper_state = object_value(status, "webhooks", "state")
+        firmware_fault = klipper_state if klipper_state in ("error", "shutdown") else None
+        failed = state == "error" or firmware_fault is not None
+        warnings = watch_warnings(job, object_value(status, "webhooks", "state_message"), box_warning(status))
+        current = (progress, state, sensor, firmware_fault, warnings)
+        if not args.on_change or current != previous:
+            nozzle = watch_temperature(object_value(status, "extruder", "temperature"),
+                                       object_value(status, "extruder", "target"))
+            bed = watch_temperature(object_value(status, "heater_bed", "temperature"),
+                                    object_value(status, "heater_bed", "target"))
+            chamber = watch_temperature(*chamber_readings(status))
+            timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+            detail = f" | Warning {' / '.join(warnings)}" if state == "printing" and not failed and warnings else ""
+            print(f"{timestamp} | Progress {progress} | Print state {label} | Nozzle {nozzle} | "
+                  f"Bed {bed} | Chamber {chamber} | Toolhead sensor {sensor}{detail}", flush=True)
+        previous = current
 
         name = history_text(filename, "(no job)")
         used = format_measurement(job.get("filament_used"), " mm")
         last_summary = f"job {name} | {label} | Progress {progress} | Elapsed {job_elapsed(job)} | Filament {used}"
-        klipper_state = object_value(status, "webhooks", "state")
-        failed = state == "error" or klipper_state in ("error", "shutdown")
         if state != "printing" or failed or poll == args.max_polls:
             if state == "printing" and not failed:
                 print(f"Watch reached the {poll}-poll limit.")
             print(f"Final observed {last_summary}", flush=True)
-            if failed and klipper_state in ("error", "shutdown"):
-                print(f"Klipper state: {klipper_state}.", flush=True)
-            message = job.get("message") or object_value(status, "webhooks", "state_message")
-            if isinstance(message, str) and message.strip():
-                print(f"Printer message: {history_text(message)}", flush=True)
+            if firmware_fault:
+                print(f"Klipper state: {firmware_fault}.", flush=True)
+            for warning in warnings:
+                print(f"Printer message: {warning}", flush=True)
             if state == "paused" or failed:
                 print(console_tail(console_messages(printer)), flush=True)
             return 1 if failed else 0
-        time.sleep(args.interval)
+        time.sleep(interval)
 
 
 def layer_number(value):
@@ -874,11 +899,48 @@ def positive_int(raw):
     return number
 
 
-def positive_seconds(raw):
-    seconds = nonnegative(raw)
-    if seconds == 0:
-        raise argparse.ArgumentTypeError("Enter a positive interval in seconds.")
+def parse_watch_interval(raw):
+    error_message = "Enter a positive, finite interval such as 30s, 2m, or 120."
+    if type(raw) not in (str, int, float):
+        raise argparse.ArgumentTypeError(error_message)
+    value = str(raw).strip().lower()
+    suffix = value[-1:]
+    multiplier = 60 if suffix == "m" else 1
+    if suffix in ("s", "m"):
+        value = value[:-1]
+    try:
+        seconds = float(value) * multiplier
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(error_message) from error
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError(error_message)
     return seconds
+
+
+def resolve_watch_interval(explicit):
+    if explicit is not None:
+        return explicit
+    if "QIDI_WATCH_INTERVAL" in os.environ:
+        value = os.environ["QIDI_WATCH_INTERVAL"]
+        source = "QIDI_WATCH_INTERVAL"
+    else:
+        path = Path.home() / ".qidi-max4.json"
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return DEFAULT_WATCH_INTERVAL
+        except (OSError, ValueError) as error:
+            raise JobError(f"Could not read {path}. {error}") from error
+        if not isinstance(settings, dict):
+            raise JobError(f"Expected a JSON object in {path}.")
+        if "watch_interval" not in settings:
+            return DEFAULT_WATCH_INTERVAL
+        value = settings["watch_interval"]
+        source = f"watch_interval in {path}"
+    try:
+        return parse_watch_interval(value)
+    except argparse.ArgumentTypeError as error:
+        raise JobError(f"Invalid {source}. {error}") from error
 
 
 def build_parser():
@@ -936,9 +998,14 @@ def build_parser():
     recover.add_argument("--out", type=Path, metavar="PATH",
                          help="New geometry-only 3MF (default: SOURCE-excluded.3mf beside the source).")
     watch = add("watch", "Watch live print progress until the print stops or pauses.", watch_job,
-                example_args="--interval 15")
-    watch.add_argument("--interval", type=positive_seconds, default=15, metavar="SEC",
-                       help="Seconds between polls (default %(default)s).")
+                example_args="--interval 2m --on-change")
+    watch.add_argument("--interval", type=parse_watch_interval, metavar="DURATION",
+                       help="Seconds between polls, or a duration such as 30s or 2m. "
+                            "Defaults to QIDI_WATCH_INTERVAL, then watch_interval in ~/.qidi-max4.json, "
+                            f"then {DEFAULT_WATCH_INTERVAL}s.")
+    watch.add_argument("--on-change", action="store_true",
+                       help="After the first poll, show status lines only when rounded progress, state, "
+                            "the toolhead sensor, or a warning changes. Always show the final summary.")
     watch.add_argument("--max-polls", type=positive_int, metavar="N", help="Stop after this many status polls.")
     add("ping", "Check the configured Moonraker /server/info endpoint.", ping_job)
     history = add("history", "Show print history, the current job, and local runs.", history_job,

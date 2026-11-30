@@ -377,7 +377,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <p>Square brackets mark optional arguments. Use <code>qidi COMMAND --help</code> for help with a specific command. The project option can go before or after <code>history</code>, <code>slice</code>, <code>audit</code>, <code>preview</code>, and <code>upload</code>. For the last three, supply a run directory or select a project to use its latest accepted tier.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Command and options</th><th scope="col">Use</th></tr></thead><tbody>
 <tr><td><code>qidi status [--json]</code></td><td>Read the current job, nozzle, bed, chamber, fans, live overrides, and QIDI Box status when available.</td></tr>
-<tr><td><code>qidi watch [--interval SEC] [--max-polls N]</code></td><td>Follow live progress and stop when the job leaves printing.</td></tr>
+<tr><td><code>qidi watch [--interval DURATION] [--on-change] [--max-polls N]</code></td><td>Follow live progress and stop when the job leaves printing. Polls every 60 seconds by default.</td></tr>
 <tr><td><code>qidi box [--json]</code></td><td>Inspect Box slots, filament metadata, backup matches, firmware activity, and blockers for Box changes.</td></tr>
 <tr><td><code>qidi objects [--json]</code></td><td>List the named objects, status, and XY footprints on the active or paused plate.</td></tr>
 <tr><td><code>qidi exclude (NAME_OR_INDEX | --name NAME | --index N | --list) [--json]</code></td><td><a href="#qidi-print-objects">Skip one object in the current print</a> and verify the exclusion. Use <code>--list</code> to inspect the plate.</td></tr>
@@ -400,6 +400,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 </tbody></table></div>
 <p>See <a href="#command-examples">copy and paste command examples</a> for when to use each command.</p>
 <div class="snippet"><div class="snippet-bar"><span>Command help</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi --help
+qidi watch --help
 qidi tune --help</code></pre></div>
 </section>
 <section aria-labelledby="command-examples"><h2 id="command-examples">Copy and paste command examples</h2>
@@ -434,12 +435,20 @@ Speed factor    95.0%
 Extrude factor  102.0%</code></pre></div>
 </details>
 <h4 id="example-qidi-watch"><code>qidi watch</code></h4>
-<p>Use to follow a print in the terminal. The default interval is 15 seconds. Each sample shows the current time, progress, print state, nozzle, bed, chamber and toolhead filament sensor. Temperatures with two values are actual/target. The watcher stops when the job leaves <code>printing</code>. On a pause or error it also reads any recent Klipper console messages. A job or firmware error exits with status <code>1</code>. <code>--max-polls</code> caps the number of status reads.</p>
-<div class="snippet"><div class="snippet-bar"><span>Watch the printer at the default interval</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch</code></pre></div>
-<div class="snippet"><div class="snippet-bar"><span>Watch every five seconds for up to six polls</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch --interval 5 --max-polls 6</code></pre></div>
+<p>Use to follow a print in the terminal. The built-in interval is 60 seconds. Set <code>--interval</code> to a positive duration such as <code>30s</code>, <code>2m</code>, <code>5m</code>, or plain seconds such as <code>120</code>. <code>--max-polls</code> caps the number of status reads.</p>
+<div class="snippet"><div class="snippet-bar"><span>Watch with the configured interval or the 60-second default</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Poll every 30 seconds for up to six reads</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch --interval 30s --max-polls 6</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Poll every two minutes and show changes only</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi watch --interval 2m --on-change</code></pre></div>
+<p><code>--on-change</code> prints the initial status line, then prints a line when progress rounded to 0.1%, the print state, the toolhead filament sensor, or a warning changes. Active warnings appear on running status lines, and clearing a warning triggers another line. Temperature changes alone wait for the next printed line. Temperatures with two values are actual/target.</p>
+<p>The watcher stops when it detects that the job left <code>printing</code> and prints a final summary even with <code>--on-change</code>. On a pause or error it also reads recent Klipper console messages. A job or firmware error exits with status <code>1</code>.</p>
+<p>The interval comes from <code>--interval</code> first, then <code>QIDI_WATCH_INTERVAL</code>, then <code>watch_interval</code> in <code>~/.qidi-max4.json</code>. Each accepts the same duration format. Add the environment variable to your shell profile, or add the JSON key to your settings file.</p>
+<div class="snippet"><div class="snippet-bar"><span>Use a two-minute default in this shell</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>export QIDI_WATCH_INTERVAL=2m</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Example ~/.qidi-max4.json settings</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>{
+  "watch_interval": "2m"
+}</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Actual offline watch output when the job pauses</span></div><pre tabindex="0"><code id="qidi-watch-paused-output">2026-11-30T20:00:00+00:00 | Progress 42.0% | Print state printing | Nozzle 219.7/220.0 °C | Bed 59.9/60.0 °C | Chamber 42.1/45.0 °C | Toolhead sensor detected
-2026-11-30T20:00:15+00:00 | Progress 43.0% | Print state paused | Nozzle 219.7/220.0 °C | Bed 59.9/60.0 °C | Chamber 42.1/45.0 °C | Toolhead sensor clear
-Final observed job plate-demo.gcode | paused | Progress 43.0% | Elapsed 0:10:45 | Filament 1420.0 mm
+2026-11-30T20:01:00+00:00 | Progress 43.0% | Print state paused | Nozzle 219.7/220.0 °C | Bed 59.9/60.0 °C | Chamber 42.1/45.0 °C | Toolhead sensor clear
+Final observed job plate-demo.gcode | paused | Progress 43.0% | Elapsed 0:11:30 | Filament 1420.0 mm
 Printer message: Filament runout
 Recent Klipper console messages
   // Filament runout detected</code></pre></div>
