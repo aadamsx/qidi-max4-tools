@@ -33,6 +33,8 @@ class RunoutPrinter(PausedPrinter):
             self.call_log.append(tool)
             raise JobError("Mock resume request timed out while the macro was running.")
         if tool == "moonraker_gcode_store":
+            if params != {"count": 20}:
+                raise AssertionError(f"Unexpected console arguments {params!r}.")
             self.call_log.append(tool)
             return {"gcode_store": self.console.copy()}
         if tool == "moonraker_objects_query" and "moonraker_print_resume" in self.call_log:
@@ -87,6 +89,11 @@ def capture_runout_failures():
     return {"reload": (reload_steps, failed_load), "resume": (resume_steps, repaused)}
 
 
+def capture_runout_console(printer):
+    """Read the mock Moonraker console with the guide's tool and arguments."""
+    return printer.call("moonraker_gcode_store", {"count": 20}, timeout=5)
+
+
 class RunoutRecoveryTests(unittest.TestCase):
     def test_cli_checks_sensors_reloads_and_resumes_same_job(self):
         steps, printer = capture_runout()
@@ -108,6 +115,11 @@ class RunoutRecoveryTests(unittest.TestCase):
         self.assertIs(reloaded["loaded_confirmed"], True)
         self.assertIs(reloaded["toolhead_filament_detected"], True)
         self.assertEqual(reloaded["task"], {"current_step": "BOX_IDLE", "current_queue": [], "is_paused": False})
+        self.assertEqual(reloaded["observed"]["multi_color_controller"]["operation"]["operate_state"], 0)
+        slot = next(slot for slot in reloaded["slots"] if slot["physical_slot"] == 2)
+        self.assertIs(slot["intake_inserted"], True)
+        self.assertIs(slot["filament_inserted"], True)
+        self.assertIs(slot["runout_button"], False)
         self.assertIs(reloaded["ready"], False)
 
         self.assertEqual(steps[("resume",)][1], "Requesting resume for runout-demo.gcode.\n"
@@ -127,6 +139,7 @@ class RunoutRecoveryTests(unittest.TestCase):
         self.assertIn("toolhead filament_detected=False, slot filament-path sensor=True", errors)
         self.assertEqual(failed_load.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
         self.assertNotIn("moonraker_print_resume", failed_load.call_log)
+        self.assertEqual(capture_runout_console(failed_load), {"gcode_store": []})
 
         steps, repaused = cases["resume"]
         self.assertEqual(steps[("reload", "--slot", "2")][0], 0)
@@ -139,6 +152,10 @@ class RunoutRecoveryTests(unittest.TestCase):
         self.assertEqual(repaused.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
         self.assertEqual(repaused.call_log.count("moonraker_print_resume"), 1)
         self.assertEqual(repaused.call_log.count("moonraker_gcode_store"), 2)
+        self.assertEqual(capture_runout_console(repaused), {"gcode_store": [
+            {"type": "response", "message": "// Filament runout detected", "time": 1},
+            {"type": "response", "message": "// Please load filament", "time": 2},
+        ]})
 
         for case, loaded_slot in (("reload", 1), ("resume", 2)):
             with self.subTest(case=case):
@@ -151,10 +168,14 @@ class RunoutRecoveryTests(unittest.TestCase):
                 self.assertEqual(status["print_stats"], {"state": "paused", "filename": "runout-demo.gcode"})
                 self.assertIs(status["virtual_sdcard"]["is_active"], False)
                 self.assertEqual(box["loaded_slot"], loaded_slot)
+                self.assertIs(box["loaded_confirmed"], True)
                 self.assertIs(box["toolhead_filament_detected"], False)
+                self.assertEqual(box["task"], {"current_step": "BOX_IDLE", "current_queue": [], "is_paused": False})
+                self.assertEqual(box["observed"]["multi_color_controller"]["operation"]["operate_state"], 0)
                 slot = next(slot for slot in box["slots"] if slot["physical_slot"] == 2)
                 self.assertIs(slot["intake_inserted"], True)
                 self.assertIs(slot["filament_inserted"], True)
+                self.assertIs(slot["runout_button"], False)
 
 
 if __name__ == "__main__":

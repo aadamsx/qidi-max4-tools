@@ -93,6 +93,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
 <li><a href="#qidi-runout-recovery">Recover from filament runout</a></li>
+<li><a href="#qidi-runout-readback-comparison">Compare runout sensor readbacks</a></li>
 <li><a href="#qidi-runout-troubleshooting">Troubleshoot reload and resume</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#cli-help">Command-line help</a></li>
@@ -962,6 +963,521 @@ Slot 2 (slot1)  inserted | intake detected | filament path clear | runout button
   },
   …
   &quot;toolhead_filament_detected&quot;: true</code></pre></div>
+<h5 id="qidi-runout-readback-comparison">Compare successful and failed runout readbacks</h5>
+<p>These offline captures use the same paused demo job and replacement spool in physical slot 2. The successful snapshot follows a verified reload, before resume. The two failure snapshots follow an unconfirmed reload and a resume that paused again.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Field</th><th scope="col">Verified reload</th><th scope="col">Reload unconfirmed</th><th scope="col">Resume paused again</th></tr></thead><tbody>
+<tr><th scope="row"><code>loaded_slot</code></th><td><code>2</code></td><td><code>1</code></td><td><code>2</code></td></tr>
+<tr><th scope="row"><code>loaded_confirmed</code></th><td><code>true</code></td><td><code>true</code></td><td><code>true</code></td></tr>
+<tr><th scope="row"><code>toolhead_filament_detected</code></th><td><code>true</code></td><td><code>false</code></td><td><code>false</code></td></tr>
+<tr><th scope="row">Slot 2 <code>intake_inserted</code> / <code>filament_inserted</code> / <code>runout_button</code></th><td><code>true / true / false</code></td><td><code>true / true / false</code></td><td><code>true / true / false</code></td></tr>
+<tr><th scope="row"><code>task.current_step</code> / <code>current_queue</code> / <code>operate_state</code></th><td><code>BOX_IDLE / [] / 0</code></td><td><code>BOX_IDLE / [] / 0</code></td><td><code>BOX_IDLE / [] / 0</code></td></tr>
+</tbody></table></div>
+<p><code>loaded_confirmed</code> confirms the controller’s slot reading. Check the toolhead sensor separately. It stays clear after the failed reload and goes clear again after the re-pause, even though slot 2’s intake and downstream sensors still detect filament. All three snapshots have <code>ready: false</code> because the job is paused and the readiness check is for idle-only changes.</p>
+<details><summary>Verified reload — full <code>qidi box --json</code></summary>
+<div class="snippet"><pre tabindex="0"><code id="runout-verified-sensors-json">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 2,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_1&quot;: 1
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: true
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot1&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: true
+}</code></pre></div>
+</details>
+<details><summary>Reload unconfirmed — full <code>qidi box --json</code></summary>
+<div class="snippet"><pre tabindex="0"><code id="runout-reload-failure-sensors-json">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 1,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_1&quot;: 1
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: false
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot0&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: false
+}</code></pre></div>
+</details>
+<details><summary>Resume paused again — full <code>qidi box --json</code></summary>
+<div class="snippet"><pre tabindex="0"><code id="runout-resume-failure-sensors-json">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 2,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_1&quot;: 1
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: false
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot1&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: false
+}</code></pre></div>
+</details>
+<p>These are the console responses returned by <code>moonraker_gcode_store</code> in the two offline failure cases. The reload failure produces an empty console cache in this test. The sensor mismatch still explains the failed verification. The re-pause has two simulated firmware responses.</p>
+<div class="snippet"><div class="snippet-bar"><span>Reload unconfirmed · Klipper console history</span></div><pre tabindex="0"><code id="runout-reload-failure-console-json">{
+  &quot;gcode_store&quot;: []
+}</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Resume paused again · Klipper console history</span></div><pre tabindex="0"><code id="runout-resume-failure-console-json">{
+  &quot;gcode_store&quot;: [
+    {
+      &quot;type&quot;: &quot;response&quot;,
+      &quot;message&quot;: &quot;// Filament runout detected&quot;,
+      &quot;time&quot;: 1
+    },
+    {
+      &quot;type&quot;: &quot;response&quot;,
+      &quot;message&quot;: &quot;// Please load filament&quot;,
+      &quot;time&quot;: 2
+    }
+  ]
+}</code></pre></div>
+<ul>
+<li><strong>Before retrying reload,</strong> check that the same job is paused, the Box operation and queue have settled, and the replacement intake detects filament. Inspect the physical feed and resolve current Box warnings. If the intended load already verifies after a timeout, continue to resume.</li>
+<li><strong>Before retrying resume,</strong> resolve the runout or feed fault and verify the intended <code>loaded_slot</code>, <code>loaded_confirmed: true</code>, and <code>toolhead_filament_detected: true</code> on the same paused job. Old console entries can remain after the fault clears. Use the <a href="#qidi-runout-troubleshooting">live sensor and console checks</a> for a fresh readback.</li>
+</ul>
 <h5>4. Resume and confirm the same job is printing</h5>
 <div class="snippet"><div class="snippet-bar"><span>Resume at the current or saved nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
 <p>Allow the resume macro time to finish. Wait for <code>Confirmed printing</code> with the same filename, then check extrusion at the printer. If reload goes unconfirmed or the job pauses again, follow the <a href="#qidi-runout-troubleshooting">runout troubleshooting steps</a> before trying again.</p>
@@ -1166,6 +1682,7 @@ Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
   ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_runout)</code></pre></div>
 <h4 id="qidi-runout-troubleshooting">If reload fails or resume pauses again</h4>
 <p>After an error or timeout, read the current state before sending another reload or resume. These checks leave the paused job in place. Both offline examples exit with status <code>1</code> and show the CLI’s actual output against mocked Box sensors and console responses. If <code>qidi</code> is unavailable, set up the <a href="#qidi-cli">QIDI command-line alias</a> first.</p>
+<p>Compare the <a href="#qidi-runout-readback-comparison">successful and failed sensor JSON and console captures</a> to see which readings need to change before retrying.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the active job, temperatures, and filament sensors</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status
 qidi box --json</code></pre></div>
 <p>Check the same filename and its current state in <code>qidi status</code>. In the Box JSON, check the intended slot’s <code>intake_inserted</code>, <code>filament_inserted</code>, and <code>runout_button</code>, then compare <code>loaded_slot</code>, <code>loaded_confirmed</code>, and <code>toolhead_filament_detected</code>. <code>null</code> means the sensor reading is unavailable. Check <code>task.current_step</code>, <code>task.current_queue</code>, warnings, and <code>observed.multi_color_controller.operation.operate_state</code> for work still in progress.</p>
