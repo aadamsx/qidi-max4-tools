@@ -12,7 +12,7 @@ from test_qidi_reload import PausedPrinter
 
 
 class RunoutPrinter(PausedPrinter):
-    def __init__(self):
+    def __init__(self, resume_phases=("purging", "printing", "printing")):
         super().__init__()
         self.status["print_stats"]["filename"] = "runout-demo.gcode"
         self.status["print_stats_manager"] = {"main_status": "pausing"}
@@ -25,6 +25,8 @@ class RunoutPrinter(PausedPrinter):
         self.status["save_variables"]["variables"]["auto_reload_detect"] = 0
         self.after_load = lambda status: status["box_extras"].update(filament_inserted_0=0)
         self.resume_phases = []
+        self.pending_resume_phases = iter(resume_phases)
+        self.console = []
 
     def call(self, tool, params, *, timeout):
         if tool == "moonraker_print_resume":
@@ -32,17 +34,30 @@ class RunoutPrinter(PausedPrinter):
             raise JobError("Mock resume request timed out while the macro was running.")
         if tool == "moonraker_gcode_store":
             self.call_log.append(tool)
-            return {"gcode_store": []}
+            return {"gcode_store": self.console.copy()}
         if tool == "moonraker_objects_query" and "moonraker_print_resume" in self.call_log:
-            phase = "purging" if not self.resume_phases else "printing"
-            self.status["print_stats_manager"]["main_status"] = phase
-            if phase == "printing":
-                self.status["print_stats"]["state"] = "printing"
-                self.status["pause_resume"]["is_paused"] = False
-                self.status["virtual_sdcard"]["is_active"] = True
-                self.status[RESUME_MACRO]["saved_extruder_temp"] = 0
-            self.resume_phases.append(phase)
+            phase = next(self.pending_resume_phases, None)
+            if phase is not None:
+                self.advance_resume(phase)
         return super().call(tool, params, timeout=timeout)
+
+    def advance_resume(self, phase):
+        self.resume_phases.append(phase)
+        self.status["print_stats_manager"]["main_status"] = phase
+        if phase == "printing":
+            self.status["print_stats"]["state"] = "printing"
+            self.status["pause_resume"]["is_paused"] = False
+            self.status["virtual_sdcard"]["is_active"] = True
+            self.status[RESUME_MACRO]["saved_extruder_temp"] = 0
+        elif phase == "pausing":
+            self.status["print_stats"]["state"] = "paused"
+            self.status["pause_resume"]["is_paused"] = True
+            self.status["virtual_sdcard"]["is_active"] = False
+            self.status[TOOLHEAD_SENSOR]["filament_detected"] = False
+            self.console = [
+                {"type": "response", "message": "// Filament runout detected", "time": 1},
+                {"type": "response", "message": "// Please load filament", "time": 2},
+            ]
 
 
 def capture_runout():
@@ -52,6 +67,24 @@ def capture_runout():
     with patch.object(qidi, "Printer", return_value=printer), patch("qidi_resume.time.sleep"):
         steps = {command: invoke(*command) for command in commands}
     return steps, printer
+
+
+def capture_runout_failures():
+    """Capture the actual CLI output for two independent offline failure cases."""
+    reload_command = ("reload", "--slot", "2")
+    readbacks = (("box", "--json"), ("status", "--json"))
+    failed_load = RunoutPrinter()
+    failed_load.confirm_load = False
+    failed_load.after_load = lambda status: status["box_extras"].update(filament_inserted_0=0, filament_inserted_1=1)
+    with patch.object(qidi, "Printer", return_value=failed_load), patch(
+        "qidi_reload.monotonic", side_effect=[0, 100]
+    ):
+        reload_steps = {command: invoke(*command) for command in (reload_command, *readbacks)}
+
+    repaused = RunoutPrinter(resume_phases=("printing", "pausing"))
+    with patch.object(qidi, "Printer", return_value=repaused), patch("qidi_resume.time.sleep"):
+        resume_steps = {command: invoke(*command) for command in (reload_command, ("resume",), *readbacks)}
+    return {"reload": (reload_steps, failed_load), "resume": (resume_steps, repaused)}
 
 
 class RunoutRecoveryTests(unittest.TestCase):
@@ -84,6 +117,44 @@ class RunoutRecoveryTests(unittest.TestCase):
         self.assertEqual(printer.resume_phases, ["purging", "printing", "printing"])
         self.assertIs(printer.status[TOOLHEAD_SENSOR]["filament_detected"], True)
         self.assertEqual(printer.status["print_stats"], {"state": "printing", "filename": "runout-demo.gcode"})
+
+    def test_cli_failure_readbacks_preserve_pause_and_report_sensors_and_console(self):
+        cases = capture_runout_failures()
+        steps, failed_load = cases["reload"]
+        code, output, errors = steps[("reload", "--slot", "2")]
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("Reload from Slot 2 (slot1) could not be confirmed.", errors)
+        self.assertIn("toolhead filament_detected=False, slot filament-path sensor=True", errors)
+        self.assertEqual(failed_load.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
+        self.assertNotIn("moonraker_print_resume", failed_load.call_log)
+
+        steps, repaused = cases["resume"]
+        self.assertEqual(steps[("reload", "--slot", "2")][0], 0)
+        self.assertEqual(steps[("resume",)], (
+            1, "Requesting resume for runout-demo.gcode.\n",
+            "The print paused again during resume.\nRecent Klipper console messages\n"
+            "  // Filament runout detected\n  // Please load filament\n",
+        ))
+        self.assertEqual(repaused.resume_phases, ["printing", "pausing"])
+        self.assertEqual(repaused.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
+        self.assertEqual(repaused.call_log.count("moonraker_print_resume"), 1)
+        self.assertEqual(repaused.call_log.count("moonraker_gcode_store"), 2)
+
+        for case, loaded_slot in (("reload", 1), ("resume", 2)):
+            with self.subTest(case=case):
+                steps, _ = cases[case]
+                box_code, box_output, box_errors = steps[("box", "--json")]
+                status_code, status_output, status_errors = steps[("status", "--json")]
+                self.assertEqual((box_code, box_errors, status_code, status_errors), (0, "", 0, ""))
+                status, box = json.loads(status_output), json.loads(box_output)
+                self.assertEqual(status["box"], box)
+                self.assertEqual(status["print_stats"], {"state": "paused", "filename": "runout-demo.gcode"})
+                self.assertIs(status["virtual_sdcard"]["is_active"], False)
+                self.assertEqual(box["loaded_slot"], loaded_slot)
+                self.assertIs(box["toolhead_filament_detected"], False)
+                slot = next(slot for slot in box["slots"] if slot["physical_slot"] == 2)
+                self.assertIs(slot["intake_inserted"], True)
+                self.assertIs(slot["filament_inserted"], True)
 
 
 if __name__ == "__main__":
