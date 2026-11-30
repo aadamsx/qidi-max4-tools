@@ -93,6 +93,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
 <li><a href="#qidi-runout-recovery">Recover from filament runout</a></li>
+<li><a href="#qidi-detached-tail-recovery">Clear a detached filament tail</a></li>
 <li><a href="#qidi-runout-readback-comparison">Compare runout sensor readbacks</a></li>
 <li><a href="#qidi-runout-troubleshooting">Troubleshoot reload and resume</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
@@ -945,8 +946,380 @@ Slot 2 (slot1)  inserted | intake detected | filament path clear | runout button
 <div class="snippet"><div class="snippet-bar"><span>Reload from physical slot 2</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi reload --slot 2</code></pre></div>
 <p>Use the physical slot number printed by <code>qidi box</code>. The example uses the job’s saved 215&nbsp;°C target. If no target can be recovered, add <code>--temp</code> with the job’s known nozzle temperature. A 203.5&nbsp;°C reading at a 200&nbsp;°C setpoint passes the reload and resume heating checks when Klipper permits extrusion. If reload times out or reports a mismatch, inspect the feed path and read the Box again before deciding whether to retry.</p>
 <div class="snippet"><div class="snippet-bar"><span>Offline reload output</span></div><pre tabindex="0"><code id="runout-reload-output">Verified reload from Slot 2 (slot1). The print is still paused.</code></pre></div>
-<p><strong>Failed rewind or detached tail.</strong> A spool can turn during <code>BOX_UNLOAD</code> while a loose tail remains in the feed path. If reload identifies filament still present at the toolhead or in the outgoing slot’s path, keep the job paused and wait for the Box to stop. Clear a loose tail from the PTFE tube or hub by hand once the mechanism has stopped. If filament is still held by the extruder, use the printer’s supported Unload control when available during the pause. Keep hands clear of the hotend and moving parts. <a href="https://wiki.qidi3d.com/en/QIDIBOX/qde-code">QIDI feed and return errors</a> · <a href="https://wiki.qidi3d.com/en/QIDIBOX/basic-function#unload-filament">QIDI Unload control</a>.</p>
-<p>Run <code>qidi box --json</code> again. Before retrying the reload, confirm the same job is paused, the Box is idle, the reported sensor has cleared, and the replacement slot’s intake detects filament. Verify the new loaded slot and toolhead reading before resuming.</p>
+<h5 id="qidi-detached-tail-recovery">Clear a detached tail after a stalled rewind</h5>
+<p>A spool can turn during <code>BOX_UNLOAD</code> while a loose tail remains in the feed path. In this offline test, <code>qidi reload --slot 2</code> exits with status <code>1</code> while the printer is still paused. The captured error names both sensors that still detect the outgoing filament.</p>
+<div class="snippet"><div class="snippet-bar"><span>Actual offline reload error</span></div><pre tabindex="0"><code id="detached-tail-error-output">Reload from Slot 2 (slot1) could not be confirmed.
+Observed physical loaded slot=1, toolhead filament_detected=True, slot filament-path sensor=False, task flow_id=None, multi_color_controller.operation.operate_state=2.
+  multi_color_controller.operation.operate_state = 2 (Box operation is still active)
+  multi_color_controller.task.current_queue = [&quot;BOX_LOAD&quot;] (Box task queue is still running)
+  multi_color_controller.task.current_step = &quot;BOX_UNLOAD&quot; (Box task is executing a step)
+  webhooks.state = &quot;ready&quot;
+  print_stats.state = &quot;paused&quot;
+  virtual_sdcard.is_active = false
+  print_stats_manager.main_status = &quot;pausing&quot;
+  multi_color_controller.hardware.connected = true
+  multi_color_controller.hardware.box_count = 1
+  multi_color_controller.system.ready = true
+  multi_color_controller.task.is_paused = false
+Possible detached filament tail or failed BOX_UNLOAD from Slot 1 (slot0): filament still detected by the slot 1 filament path sensor and toolhead sensor. Keep the job paused. Wait for the Box to stop, then clear the loose tail from the PTFE tube or hub. Use the printer&#x27;s unload procedure if the extruder still holds it. Run qidi box --json to verify the sensor clears before retrying.</code></pre></div>
+<p>In the first observation line, <code>slot filament-path sensor</code> refers to the requested slot 2. The diagnosis names slot 1 explicitly because that is the outgoing path that still detects filament.</p>
+<p>Keep the job paused and wait for the Box to stop. Clear a loose tail from the PTFE tube or hub once the mechanism has stopped. If the extruder still holds the filament, use the printer’s supported Unload control when available during the pause. Keep hands clear of the hotend and moving parts. <a href="https://wiki.qidi3d.com/en/QIDIBOX/qde-code">QIDI feed and return errors</a> · <a href="https://wiki.qidi3d.com/en/QIDIBOX/basic-function#unload-filament">QIDI Unload control</a>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read the Box sensors and task before retrying</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
+<p>The offline test models manual tail removal and captures the same readback again before any retry.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Readback</th><th scope="col">Stalled rewind</th><th scope="col">After clearing the tail</th></tr></thead><tbody>
+<tr><th scope="row">Slot 1 <code>filament_inserted</code></th><td><code>true</code></td><td><code>false</code></td></tr>
+<tr><th scope="row"><code>toolhead_filament_detected</code></th><td><code>true</code></td><td><code>false</code></td></tr>
+<tr><th scope="row">Slot 2 <code>intake_inserted</code></th><td><code>true</code></td><td><code>true</code></td></tr>
+<tr><th scope="row"><code>operate_state</code></th><td><code>2</code></td><td><code>0</code></td></tr>
+<tr><th scope="row"><code>task.current_step</code> and <code>current_queue</code></th><td><code>BOX_UNLOAD</code>, <code>["BOX_LOAD"]</code></td><td><code>BOX_IDLE</code>, <code>[]</code></td></tr>
+</tbody></table></div>
+<details><summary>Stalled rewind — full offline sensor JSON</summary>
+<div class="snippet"><pre tabindex="0"><code id="detached-tail-stalled-json">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    },
+    {
+      &quot;field&quot;: &quot;multi_color_controller.operation.operate_state&quot;,
+      &quot;reason&quot;: &quot;Box operation is still active&quot;,
+      &quot;value&quot;: 2
+    },
+    {
+      &quot;field&quot;: &quot;multi_color_controller.task.current_queue&quot;,
+      &quot;reason&quot;: &quot;Box task queue is still running&quot;,
+      &quot;value&quot;: [
+        &quot;BOX_LOAD&quot;
+      ]
+    },
+    {
+      &quot;field&quot;: &quot;multi_color_controller.task.current_step&quot;,
+      &quot;reason&quot;: &quot;Box task is executing a step&quot;,
+      &quot;value&quot;: &quot;BOX_UNLOAD&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 1,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_0&quot;: 0,
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_0&quot;: 1,
+      &quot;filament_inserted_1&quot;: 0
+    },
+    &quot;box_stepper slot0&quot;: {
+      &quot;runout_button&quot;: 1
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: true
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 2
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot0&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [
+      &quot;BOX_LOAD&quot;
+    ],
+    &quot;current_step&quot;: &quot;BOX_UNLOAD&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: true
+}</code></pre></div>
+</details>
+<details><summary>Tail cleared — full offline sensor JSON</summary>
+<div class="snippet"><pre tabindex="0"><code id="detached-tail-cleared-json">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 1,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_1&quot;: 0
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: false
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot0&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: false
+}</code></pre></div>
+</details>
+<p>Before retrying, confirm the same job is paused, the virtual SD card is inactive, and Klipper reports <code>webhooks.state</code> as <code>ready</code>. Check that both reported sensors are clear and the replacement intake still detects filament. Wait for an idle Box with an empty queue and resolve any remaining pause, fault, or warning from the Box. The controller can still report slot 1 as last loaded. Top-level <code>ready</code> can remain <code>false</code> because it covers idle-only changes. After retrying, <a href="#qidi-runout-verify-load">verify slot 2 and toolhead filament detection</a> before resuming.</p>
 <h5 id="qidi-runout-verify-load">3. Verify the loaded slot and toolhead</h5>
 <div class="snippet"><div class="snippet-bar"><span>Read back the paused job and loaded filament</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
 <p>Check that <code>loaded_slot</code> is the intended physical slot, <code>loaded_confirmed</code> and <code>toolhead_filament_detected</code> are true, and the same print is still paused. Check that the Box operation has settled and its queue is clear. Inspect the printer if these readings disagree.</p>
@@ -1685,6 +2058,7 @@ Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
 <h4 id="qidi-runout-troubleshooting">If reload fails or resume pauses again</h4>
 <p>After an error or timeout, read the current state before sending another reload or resume. These checks leave the paused job in place. Both offline examples exit with status <code>1</code> and show the CLI’s actual output against mocked Box sensors and console responses. If <code>qidi</code> is unavailable, set up the <a href="#qidi-cli">QIDI command-line alias</a> first.</p>
 <p>Compare the <a href="#qidi-runout-readback-comparison">successful and failed sensor JSON and console captures</a> to see which readings need to change before retrying.</p>
+<p>If the error mentions a failed rewind or a detached tail, use the <a href="#qidi-detached-tail-recovery">stalled-rewind sensor comparison</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the active job, temperatures, and filament sensors</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status
 qidi box --json</code></pre></div>
 <p>Check the same filename and its current state in <code>qidi status</code>. In the Box JSON, check the intended slot’s <code>intake_inserted</code>, <code>filament_inserted</code>, and <code>runout_button</code>, then compare <code>loaded_slot</code>, <code>loaded_confirmed</code>, and <code>toolhead_filament_detected</code>. <code>null</code> means the sensor reading is unavailable. Check <code>task.current_step</code>, <code>task.current_queue</code>, warnings, and <code>observed.multi_color_controller.operation.operate_state</code> for work still in progress.</p>

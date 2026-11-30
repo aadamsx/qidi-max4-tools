@@ -94,7 +94,65 @@ def capture_runout_console(printer):
     return printer.call("moonraker_gcode_store", {"count": 20}, timeout=5)
 
 
+def capture_detached_tail():
+    """Capture a stalled reload and two sensor snapshots around mock tail removal."""
+    printer = RunoutPrinter()
+    printer.confirm_load = False
+    printer.status[TOOLHEAD_SENSOR]["filament_detected"] = True
+    controller = printer.status["multi_color_controller"]
+
+    def stall_unload(_):
+        controller["task"].update(current_step="BOX_UNLOAD", current_queue=["BOX_LOAD"])
+        controller["operation"]["operate_state"] = 2
+
+    printer.after_load = stall_unload
+    with patch.object(qidi, "Printer", return_value=printer):
+        with patch("qidi_reload.monotonic", side_effect=[0, 100]):
+            reload_result = invoke("reload", "--slot", "2")
+        blocked_result = invoke("box", "--json")
+
+        # Model a stopped Box and a manually cleared outgoing path while the job stays paused.
+        controller["task"].update(current_step="BOX_IDLE", current_queue=[])
+        controller["operation"]["operate_state"] = 0
+        printer.status["box_extras"]["filament_inserted_0"] = 0
+        printer.status[TOOLHEAD_SENSOR]["filament_detected"] = False
+        cleared_result = invoke("box", "--json")
+    return reload_result, blocked_result, cleared_result, printer
+
+
 class RunoutRecoveryTests(unittest.TestCase):
+    def test_detached_tail_error_and_sensor_readback_before_retry(self):
+        reload_result, blocked_result, cleared_result, printer = capture_detached_tail()
+        code, output, errors = reload_result
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("failed BOX_UNLOAD from Slot 1", errors)
+        self.assertIn("slot 1 filament path sensor and toolhead sensor", errors)
+        self.assertIn("verify the sensor clears before retrying", errors)
+        self.assertEqual(printer.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
+        self.assertNotIn("moonraker_print_resume", printer.call_log)
+
+        for reading, result, step, queue, state, tail_detected in (
+            ("blocked", blocked_result, "BOX_UNLOAD", ["BOX_LOAD"], 2, True),
+            ("cleared", cleared_result, "BOX_IDLE", [], 0, False),
+        ):
+            with self.subTest(reading=reading):
+                code, output, errors = result
+                self.assertEqual((code, errors), (0, ""))
+                box = json.loads(output)
+                observed = box["observed"]
+                self.assertEqual(observed["print_stats"], {"filename": "runout-demo.gcode", "state": "paused"})
+                self.assertIs(observed["virtual_sdcard"]["is_active"], False)
+                self.assertEqual(observed["multi_color_controller"]["operation"]["operate_state"], state)
+                self.assertEqual(box["task"], {"current_step": step, "current_queue": queue, "is_paused": False})
+                self.assertIs(box["ready"], False)
+                self.assertEqual(box["loaded_slot"], 1)
+                self.assertIs(box["toolhead_filament_detected"], tail_detected)
+                slots = {slot["physical_slot"]: slot for slot in box["slots"]}
+                self.assertIs(slots[1]["intake_inserted"], False)
+                self.assertIs(slots[1]["filament_inserted"], tail_detected)
+                self.assertIs(slots[2]["intake_inserted"], True)
+                self.assertIs(slots[2]["filament_inserted"], False)
+
     def test_cli_checks_sensors_reloads_and_resumes_same_job(self):
         steps, printer = capture_runout()
         for command, (code, _, errors) in steps.items():
