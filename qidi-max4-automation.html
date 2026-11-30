@@ -368,7 +368,7 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <h3 id="qidi-command-reference">All qidi commands</h3>
 <p>Square brackets mark optional arguments. Use <code>qidi COMMAND --help</code> for help with a specific command. The project option can go before or after <code>history</code>, <code>slice</code>, <code>audit</code>, <code>preview</code>, and <code>upload</code>. For the last three, supply a run directory or select a project to use its latest accepted tier.</p>
 <div class="table-wrap"><table><thead><tr><th scope="col">Command and options</th><th scope="col">Use</th></tr></thead><tbody>
-<tr><td><code>qidi status</code></td><td>Read the printer, current job, temperatures, live overrides, and QIDI Box status.</td></tr>
+<tr><td><code>qidi status [--json]</code></td><td>Read the printer, current job, temperatures, live overrides, and QIDI Box status.</td></tr>
 <tr><td><code>qidi box [--json]</code></td><td>Inspect Box slots, filament metadata, backup matches, firmware activity, and blockers for Box changes.</td></tr>
 <tr><td><code>qidi ping</code></td><td>Check the configured Moonraker endpoint.</td></tr>
 <tr><td><code>qidi history [--project NAME] [--limit N] [--files]</code></td><td>Show print history and local runs. The default limit is 10 entries per list.</td></tr>
@@ -377,11 +377,13 @@ bed_type = "Textured PEI Plate"</code></pre></div>
 <tr><td><code>qidi preview [RUN_DIR] [--project NAME] [--orca]</code></td><td>Open the plate images in Preview, or open the saved 3MF in OrcaSlicer with the flag.</td></tr>
 <tr><td><code>qidi upload [RUN_DIR] [--project NAME] [--print]</code></td><td>Recheck a passing slice and verify the upload. Supports optional <a href="#qidi-box-preflight">Box preflight checks</a>. Add <code>--print</code> to start.</td></tr>
 <tr><td><code>qidi tune [--temp C] [--speed PCT] [--bed C] [--flow PCT]</code></td><td>Set and verify one or more live Klipper overrides.</td></tr>
-<tr><td><code>qidi slot [SLOT [--load]]</code></td><td>Inspect Box routing and the loaded spool, or route T0 to a physical slot. Add <code>--load</code> to physically load from that slot.</td></tr>
+<tr><td><code>qidi slot [SLOT [--load | --match-slot SLOT]]</code></td><td>Inspect or change Box routing, load from a physical slot, or align saved spool metadata.</td></tr>
 <tr><td><code>qidi backup [SLOT ... | --clear]</code></td><td>Inspect matching slots and saved CLI preferences, save matching backup slots, or restore automatic discovery.</td></tr>
 <tr><td><code>qidi refill [on | off]</code></td><td>Inspect Auto-Refill or set and verify its Klipper value.</td></tr>
 <tr><td><code>qidi pause</code></td><td>Pause the current print and verify the paused state.</td></tr>
-<tr><td><code>qidi resume</code></td><td>Resume a paused print and verify the printing state.</td></tr>
+<tr><td><code>qidi reload [--slot SLOT] [--temp C] [--purge]</code></td><td>Recover the filament path while the current print stays paused.</td></tr>
+<tr><td><code>qidi resume [--temp C]</code></td><td>Check nozzle heat and confirm the paused print resumes.</td></tr>
+<tr><td><code>qidi restart --firmware</code></td><td>Restart the firmware from standby and wait for the printer and Box to settle.</td></tr>
 <tr><td><code>qidi cancel --yes --filename FILE</code></td><td>Cancel the named active print after checking its exact filename.</td></tr>
 </tbody></table></div>
 <p>See <a href="#command-examples">copy and paste command examples</a> for when to use each command.</p>
@@ -396,19 +398,25 @@ qidi tune --help</code></pre></div>
 <h4 id="example-qidi-status"><code>qidi status</code></h4>
 <p>Use before starting or controlling a job, or to check the active filename, progress, elapsed time, and filament used. It also shows nozzle and bed actual and target temperatures, speed, and flow. When the QIDI Box is enabled, <code>Box active</code> shows the selected T0 route when available. <code>Box loaded</code> shows the controller’s last-loaded slot, with older saved values marked separately. <code>Auto-refill</code> uses <code>save_variables.variables.auto_reload_detect</code>, <code>Backup slots</code> lists matching inserted spools, and <code>Backup prefs</code> lists the saved CLI preferences.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the printer state</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status</code></pre></div>
+<p>Add <code>--json</code> for the structured printer snapshot. Its <code>box</code> field contains the same per-slot sensor readings as <code>qidi box --json</code>.</p>
+<div class="snippet"><div class="snippet-bar"><span>Read printer and Box status as JSON</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi status --json</code></pre></div>
 <h4 id="qidi-box-diagnostics"><code>qidi box</code></h4>
-<p>Use this read-only check when a slot, backup, or refill change is blocked, or to review a write whose readback failed. It shows the selected route and loaded slot, which spools are inserted, known filament metadata, matching and preferred backups, Auto-Refill, and firmware activity. <code>Box readiness</code> applies to changing Box settings.</p>
+<p>Use this read-only check when a slot, backup, or refill change is blocked, or to review a write whose readback failed. It shows the selected route and loaded slot, which spools are inserted, known filament metadata, matching and preferred backups, Auto-Refill, and firmware activity. <code>Box readiness</code> applies to changes that require an idle printer.</p>
+<p>Read <code>intake_inserted</code> from <code>box_inserted_&lt;idx&gt;</code>, <code>filament_inserted</code> from <code>filament_inserted_&lt;idx&gt;</code>, and <code>runout_button</code> from <code>box_stepper slot&lt;idx&gt;.runout_button</code>. Current firmware can report the intake and downstream sensors inside each <code>box_extras.boxes</code> entry. Intake presence with a clear downstream path can indicate staged filament. A downstream reading with a clear intake can indicate a tail in the tube. The downstream sensor, controller’s loaded slot, and toolhead sensor can disagree, so the report keeps each reading separate. An unavailable sensor reading is <code>null</code>. Firmware indices start at zero.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read Box inventory and readiness in iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box</code></pre></div>
-<p>In JSON, inspect <code>ready</code> and <code>blockers</code> before changing Box settings. Each blocker includes the firmware <code>field</code>, observed <code>value</code>, and <code>reason</code>. The top-level <code>task</code> summarizes <code>current_step</code>, <code>current_queue</code>, <code>flow_id</code>, and <code>is_paused</code> when reported. <code>observed</code> retains reported firmware fields and omits offline Boxes, empty slots, and unpopulated data. <code>slots</code> still lists the detected physical inventory. Older firmware may omit optional fields.</p>
+<p>In JSON, inspect <code>ready</code> and <code>blockers</code> before changing idle-only Box settings. Each blocker includes the firmware <code>field</code>, observed <code>value</code>, and <code>reason</code>. The top-level <code>task</code> summarizes <code>current_step</code>, <code>current_queue</code>, <code>flow_id</code>, and <code>is_paused</code> when reported. <code>observed</code> omits offline Boxes, empty-slot metadata, and unpopulated data. It keeps sensor evidence of filament in the downstream path even when that slot’s intake is clear. <code>slots</code> lists the detected physical inventory. Older firmware may omit optional fields.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the structured Box snapshot</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
-<h5 id="qidi-box-busy-example">Read a busy Box snapshot and decide when to retry</h5>
-<p>This is the complete <code>qidi box --json</code> output from the offline busy-state test in <code>test_qidi.py</code>. The read succeeded and reported <code>"ready": false</code>.</p>
-<ul>
-<li><code>print_stats.state</code> is <code>printing</code> and <code>virtual_sdcard.is_active</code> is <code>true</code>, so a print job is still active.</li>
-<li><code>print_stats_manager.main_status</code> is <code>filament_load_6</code>. The Box reports active tool change and <code>operate_state</code> of <code>2</code>.</li>
-<li>For flow <code>load-17</code>, <code>current_step</code> is <code>BOX_CUT</code> and the queue lists <code>BOX_CUT</code>, <code>BOX_UNLOAD</code>, and <code>BOX_LOAD</code>. <code>is_paused</code> is <code>true</code>. The warning <code>Feed path blocked</code> gives context for inspecting the printer.</li>
-</ul>
-<p>Let the print and the Box operation finish. If the Box is paused or showing a feed-path warning, check the printer and clear the reported issue before retrying. Run <code>qidi box --json</code> again and wait for <code>"ready": true</code> and an empty <code>blockers</code> list. After a timeout or unconfirmed change, first inspect the physical feed and the current route, backup, or Auto-Refill setting to see whether the original command took effect.</p>
+<h5 id="qidi-box-busy-example">Compare busy and ready Box snapshots</h5>
+<p>Both examples show complete <code>qidi box --json</code> output from offline tests in <code>test_qidi.py</code>. Compare the fields that govern when you can retry an idle-only Box command.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Check</th><th scope="col">Busy test</th><th scope="col">Ready test</th></tr></thead><tbody>
+<tr><th scope="row">Job and virtual SD card</th><td><code>print_stats.state</code> is <code>printing</code> and <code>virtual_sdcard.is_active</code> is <code>true</code>.</td><td>Job state is <code>standby</code> and the virtual SD card is inactive.</td></tr>
+<tr><th scope="row">Firmware activity</th><td><code>main_status</code> shows <code>filament_load_6</code>. The Box reports an active tool change and <code>operate_state</code> of <code>2</code>.</td><td><code>main_status</code> is <code>ready</code>, <code>is_tool_change</code> is <code>false</code>, and <code>operate_state</code> is <code>0</code>.</td></tr>
+<tr><th scope="row">Task and warning</th><td>The paused <code>load-17</code> flow is at <code>BOX_CUT</code> with <code>BOX_CUT</code>, <code>BOX_UNLOAD</code>, and <code>BOX_LOAD</code> queued. The Box reports <code>Feed path blocked</code>.</td><td>Step is <code>BOX_IDLE</code>, the queue is empty, and <code>is_paused</code> is <code>false</code>. The feed-path warning is absent.</td></tr>
+<tr><th scope="row">Filament sensors</th><td>Slot 1 has a clear intake and an occupied downstream path, consistent with a filament tail.</td><td>Slot 1 has filament at both sensors. Slot 2 has filament at the intake and a clear downstream path, consistent with a staged backup.</td></tr>
+<tr><th scope="row">Box readiness</th><td><code>"ready": false</code> with entries in <code>blockers</code>.</td><td><code>"ready": true</code> and <code>"blockers": []</code>.</td></tr>
+</tbody></table></div>
+<p>Let the print and Box operation finish. If the Box is paused or showing a feed-path warning, inspect the printer and resolve the reported issue. Run <code>qidi box --json</code> again and check for <code>"ready": true</code> and an empty <code>blockers</code> list. After a timeout or unconfirmed change, inspect the physical filament path and read back the route, backup, or Auto-Refill setting before repeating the original command.</p>
+<p>For a print that is still paused, use the <a href="#example-qidi-reload">paused reload</a> and <a href="#example-qidi-resume">resume</a> checks for that job.</p>
 <details><summary>Full offline busy-state JSON</summary>
 <div class="snippet"><pre tabindex="0"><code id="qidi-box-busy-output">{
   &quot;active_slot&quot;: 1,
@@ -465,18 +473,220 @@ qidi tune --help</code></pre></div>
   &quot;external_feed&quot;: false,
   &quot;loaded_confirmed&quot;: true,
   &quot;loaded_slot&quot;: 1,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_0&quot;: false,
+      &quot;box_warning_info&quot;: {
+        &quot;message&quot;: &quot;Feed path blocked&quot;
+      },
+      &quot;filament_inserted_0&quot;: true,
+      &quot;is_tool_change&quot;: true,
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 2
+      }
+    },
+    &quot;box_stepper slot0&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;current&quot;: -1,
+        &quot;is_waiting_user&quot;: false,
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot0&quot;,
+        &quot;materials&quot;: {
+          &quot;slot1&quot;: {
+            &quot;color&quot;: &quot;#060606&quot;,
+            &quot;filament&quot;: {
+              &quot;filament&quot;: &quot;PLA Basic&quot;,
+              &quot;type&quot;: &quot;PLA&quot;
+            },
+            &quot;vendor&quot;: &quot;Generic&quot;
+          },
+          &quot;slot2&quot;: {
+            &quot;color&quot;: &quot;#060606&quot;,
+            &quot;filament&quot;: {
+              &quot;filament&quot;: &quot;PLA Basic&quot;,
+              &quot;type&quot;: &quot;PLA&quot;
+            },
+            &quot;vendor&quot;: &quot;QIDI&quot;
+          }
+        },
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1,
+          &quot;slot2&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;state&quot;: &quot;printing&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;filament_load_6&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;box_count&quot;: 1,
+        &quot;color_slot1&quot;: 3,
+        &quot;color_slot2&quot;: 3,
+        &quot;enable_box&quot;: 1,
+        &quot;filament_slot1&quot;: 7,
+        &quot;filament_slot2&quot;: 7,
+        &quot;last_load_slot&quot;: &quot;slot0&quot;,
+        &quot;slot1&quot;: 1,
+        &quot;slot2&quot;: 1,
+        &quot;slot_sync&quot;: &quot;slot-1&quot;,
+        &quot;value_t0&quot;: &quot;slot0&quot;,
+        &quot;value_t1&quot;: &quot;slot2&quot;,
+        &quot;vendor_slot1&quot;: 0,
+        &quot;vendor_slot2&quot;: 1
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: true
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;Generic&quot;
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 0
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;Generic&quot;
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 0
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;QIDI&quot;
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 1
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;Generic&quot;
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 0
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [
+      &quot;BOX_CUT&quot;,
+      &quot;BOX_UNLOAD&quot;,
+      &quot;BOX_LOAD&quot;
+    ],
+    &quot;current_step&quot;: &quot;BOX_CUT&quot;,
+    &quot;flow_id&quot;: &quot;load-17&quot;,
+    &quot;is_paused&quot;: true
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1,
+    &quot;T1&quot;: 3
+  },
+  &quot;toolhead_filament_detected&quot;: null
+}
+</code></pre></div>
+</details>
+<details><summary>Full offline ready-state JSON</summary>
+<div class="snippet"><pre tabindex="0"><code id="qidi-box-ready-output">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: true,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [],
+  &quot;configured_backups&quot;: [
+    2
+  ],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 1,
   &quot;matching_backups&quot;: [
     2
   ],
   &quot;observed&quot;: {
     &quot;box_extras&quot;: {
-      &quot;box_warning_info&quot;: {
-        &quot;message&quot;: &quot;Feed path blocked&quot;
-      },
-      &quot;is_tool_change&quot;: true,
+      &quot;box_inserted_0&quot;: true,
+      &quot;box_inserted_1&quot;: true,
+      &quot;filament_inserted_0&quot;: true,
+      &quot;filament_inserted_1&quot;: false,
+      &quot;is_tool_change&quot;: false,
       &quot;operation&quot;: {
-        &quot;operate_state&quot;: 2
+        &quot;operate_state&quot;: 0
       }
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: true
     },
     &quot;multi_color_controller&quot;: {
       &quot;hardware&quot;: {
@@ -527,14 +737,14 @@ qidi tune --help</code></pre></div>
       }
     },
     &quot;print_stats&quot;: {
-      &quot;state&quot;: &quot;printing&quot;
+      &quot;state&quot;: &quot;standby&quot;
     },
     &quot;print_stats_manager&quot;: {
-      &quot;main_status&quot;: &quot;filament_load_6&quot;
+      &quot;main_status&quot;: &quot;ready&quot;
     },
     &quot;save_variables&quot;: {
       &quot;variables&quot;: {
-        &quot;auto_reload_detect&quot;: 0,
+        &quot;auto_reload_detect&quot;: 1,
         &quot;box_count&quot;: 1,
         &quot;color_slot0&quot;: 3,
         &quot;color_slot1&quot;: 3,
@@ -544,6 +754,9 @@ qidi tune --help</code></pre></div>
         &quot;filament_slot1&quot;: 7,
         &quot;filament_slot2&quot;: 7,
         &quot;last_load_slot&quot;: &quot;slot0&quot;,
+        &quot;qidi_tools_backup_slots&quot;: [
+          &quot;slot1&quot;
+        ],
         &quot;slot0&quot;: 2,
         &quot;slot1&quot;: 1,
         &quot;slot2&quot;: 1,
@@ -556,18 +769,20 @@ qidi tune --help</code></pre></div>
       }
     },
     &quot;virtual_sdcard&quot;: {
-      &quot;is_active&quot;: true
+      &quot;is_active&quot;: false
     },
     &quot;webhooks&quot;: {
       &quot;state&quot;: &quot;ready&quot;
     }
   },
-  &quot;ready&quot;: false,
+  &quot;ready&quot;: true,
   &quot;selected_external&quot;: false,
   &quot;selected_slot&quot;: 1,
   &quot;slots&quot;: [
     {
+      &quot;filament_inserted&quot;: true,
       &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
       &quot;live_material&quot;: {
         &quot;color&quot;: &quot;#060606&quot;,
         &quot;filament&quot;: &quot;PLA Basic&quot;,
@@ -575,6 +790,7 @@ qidi tune --help</code></pre></div>
       },
       &quot;name&quot;: &quot;slot0&quot;,
       &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: null,
       &quot;saved_material&quot;: {
         &quot;color&quot;: 3,
         &quot;filament&quot;: 7,
@@ -582,7 +798,9 @@ qidi tune --help</code></pre></div>
       }
     },
     {
+      &quot;filament_inserted&quot;: false,
       &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
       &quot;live_material&quot;: {
         &quot;color&quot;: &quot;#060606&quot;,
         &quot;filament&quot;: &quot;PLA Basic&quot;,
@@ -590,6 +808,7 @@ qidi tune --help</code></pre></div>
       },
       &quot;name&quot;: &quot;slot1&quot;,
       &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
       &quot;saved_material&quot;: {
         &quot;color&quot;: 3,
         &quot;filament&quot;: 7,
@@ -597,7 +816,9 @@ qidi tune --help</code></pre></div>
       }
     },
     {
+      &quot;filament_inserted&quot;: null,
       &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: null,
       &quot;live_material&quot;: {
         &quot;color&quot;: &quot;#060606&quot;,
         &quot;filament&quot;: &quot;PLA Basic&quot;,
@@ -605,6 +826,7 @@ qidi tune --help</code></pre></div>
       },
       &quot;name&quot;: &quot;slot2&quot;,
       &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
       &quot;saved_material&quot;: {
         &quot;color&quot;: 3,
         &quot;filament&quot;: 7,
@@ -612,7 +834,9 @@ qidi tune --help</code></pre></div>
       }
     },
     {
+      &quot;filament_inserted&quot;: null,
       &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: null,
       &quot;live_material&quot;: {
         &quot;color&quot;: &quot;#060606&quot;,
         &quot;filament&quot;: &quot;PLA Basic&quot;,
@@ -620,6 +844,7 @@ qidi tune --help</code></pre></div>
       },
       &quot;name&quot;: &quot;slot3&quot;,
       &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
       &quot;saved_material&quot;: {
         &quot;color&quot;: 3,
         &quot;filament&quot;: 7,
@@ -628,19 +853,15 @@ qidi tune --help</code></pre></div>
     }
   ],
   &quot;task&quot;: {
-    &quot;current_queue&quot;: [
-      &quot;BOX_CUT&quot;,
-      &quot;BOX_UNLOAD&quot;,
-      &quot;BOX_LOAD&quot;
-    ],
-    &quot;current_step&quot;: &quot;BOX_CUT&quot;,
-    &quot;flow_id&quot;: &quot;load-17&quot;,
-    &quot;is_paused&quot;: true
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
   },
   &quot;tool_slots&quot;: {
     &quot;T0&quot;: 1,
     &quot;T1&quot;: 3
-  }
+  },
+  &quot;toolhead_filament_detected&quot;: true
 }
 </code></pre></div>
 </details>
@@ -680,6 +901,8 @@ qidi tune --help</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Inspect Box routing and the loaded spool</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Route T0 to physical slot 3</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot 3</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Route T0 and physically load from slot 3</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot 3 --load</code></pre></div>
+<p>When you have confirmed the two physical spools match, use <code>--match-slot</code> to copy the reference slot’s saved filament, color, and vendor IDs to the destination slot. This requires standby, an unblocked Box, and compatible live material readings when available. The setting changes metadata only. Use <code>qidi backup</code> afterward to check the comparison.</p>
+<div class="snippet"><div class="snippet-bar"><span>Copy matching spool metadata from slot 1 to slot 2</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot 2 --match-slot 1</code></pre></div>
 <h4 id="example-qidi-backup"><code>qidi backup</code></h4>
 <p>Inspect matching inserted spools and saved CLI preferences. Each comparison shows the active spool’s and candidate’s filament, color, and vendor, with live values and saved firmware IDs on separate lines. For example, <code>color=2 vs color=20</code> identifies a difference in saved color. Failed preflight checks show the same comparison. Save one or more matching slots to restrict which candidates satisfy <code>--require-refill</code>. Clear the list to let preflight use any matching inserted spool. Firmware Auto-Refill independently matches spools by filament type, color, and vendor. <a href="https://wiki.qidi3d.com/en/QIDIBOX/basic-function">QIDI Box Basic Function</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect available matches and CLI preferences</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi backup</code></pre></div>
@@ -693,12 +916,22 @@ qidi tune --help</code></pre></div>
 <h4 id="example-qidi-pause"><code>qidi pause</code></h4>
 <p>Use to suspend a running print while you check a suspected problem and want to preserve the job for possible resumption. The command verifies the paused state.</p>
 <div class="snippet"><div class="snippet-bar"><span>Pause the active print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi pause</code></pre></div>
+<h4 id="example-qidi-reload"><code>qidi reload</code></h4>
+<p>Use after staging replacement filament for a paused print. The command requires the same paused job, an idle Box with <code>multi_color_controller.operation.operate_state</code> equal to <code>0</code>, and evidence of filament at the intake. It requests the firmware’s feed sequence and confirms the newly loaded slot with the controller and the toolhead filament sensor. If both readings already showed the requested slot loaded before the reload, it also checks for a change in the sensors or task flow. The print stays paused for inspection.</p>
+<p>Omit <code>--slot</code> to use the current job slot. Reload uses the current or saved nozzle target unless you supply <code>--temp</code>. Use <code>--purge</code> for a short purge with the homed toolhead already at the verified firmware park position. Replace <code>215</code> with the current job’s nozzle temperature.</p>
+<div class="snippet"><div class="snippet-bar"><span>Reload from physical slot 2 while paused</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi reload --slot 2</code></pre></div>
+<div class="snippet"><div class="snippet-bar"><span>Reload and purge at the verified park position</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi reload --slot 2 --temp 215 --purge</code></pre></div>
 <h4 id="example-qidi-resume"><code>qidi resume</code></h4>
-<p>Use after you’ve resolved the reason for pausing and confirmed that the same job is ready to continue. The command verifies the printing state.</p>
-<div class="snippet"><div class="snippet-bar"><span>Resume the paused print</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
+<p>Use after you’ve resolved the reason for pausing. The command checks the current nozzle target or the stock resume macro’s saved target, then polls the job state and temperature while the macro runs. It looks for two consecutive printing observations for the same job. A failed resume includes available recent Klipper console messages.</p>
+<div class="snippet"><div class="snippet-bar"><span>Resume with the current or saved nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
+<p>If the nozzle has cooled and the job’s target cannot be recovered, supply the correct nozzle target with <code>--temp</code>. Replace the example value with the job’s temperature.</p>
+<div class="snippet"><div class="snippet-bar"><span>Resume with the confirmed job nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume --temp 215</code></pre></div>
 <h4 id="example-qidi-cancel"><code>qidi cancel</code></h4>
 <p>Use only after you’ve decided to end the active job. Replace <code>EXACT_FILENAME.gcode</code> with the full filename shown by <code>qidi status</code>. The command checks the name against the active job before cancelling it.</p>
 <div class="snippet"><div class="snippet-bar"><span>Cancel the named job</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi cancel --yes --filename 'EXACT_FILENAME.gcode'</code></pre></div>
+<h4 id="example-qidi-restart"><code>qidi restart --firmware</code></h4>
+<p>Use when you intend to restart the firmware. The printer must report <code>standby</code> and an inactive virtual SD card. The command waits for Klipper readiness and checks the Box before returning.</p>
+<div class="snippet"><div class="snippet-bar"><span>Restart firmware from standby</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi restart --firmware</code></pre></div>
 <h3 id="standalone-examples">Standalone scripts</h3>
 <p>These commands use the tools under <code>~/Documents/QIDI Max4/tools/</code>. For commands that take a slice tier, replace <code>/path/to/SLICE_TIER</code> with the full path to the <code>tier-*</code> folder containing <code>sliced/plate_1.gcode</code>. The slicer prints the run folder, and <code>result.json</code> records its accepted tier.</p>
 <h4 id="example-init-grip-project"><code>init_grip_project.py</code></h4>
@@ -745,6 +978,9 @@ qidi tune --help</code></pre></div>
 <h4 id="example-printer-mcp"><code>printer_mcp.py</code></h4>
 <p>The <code>box</code> shortcut returns the same JSON as <a href="#qidi-box-diagnostics"><code>qidi box --json</code></a>. It uses the existing Moonraker objects query through the configured bridge.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read Box diagnostics through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" box</code></pre></div>
+<p>The <code>reload</code> shortcut applies the same <a href="#example-qidi-reload">paused-job feed checks</a>. Its JSON arguments are <code>slot</code>, <code>temp</code>, and <code>purge</code>. Replace the example slot and temperature with the ones for your paused job.</p>
+<div class="snippet"><div class="snippet-bar"><span>Reload a paused job through the bridge client</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
+  reload '{"slot":2,"temp":215}'</code></pre></div>
 <p>Use a tool name to request specific Moonraker fields in JSON or invoke another enabled tool directly. This read-only query returns the job state and filename. See the <a href="#moonraker-tools">Moonraker tool list</a> for the other calls and their arguments.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read two fields from Moonraker</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>/opt/homebrew/bin/python3 -B "$HOME/Documents/QIDI Max4/tools/printer_mcp.py" \
   moonraker_objects_query '{"objects":{"print_stats":["state","filename"]}}'</code></pre></div>
@@ -800,6 +1036,7 @@ qidi tune --help</code></pre></div>
 <h3 id="bridge-utilities">Printer, Orca Alpha, and SolidCraft bridges</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Script and arguments</th><th scope="col">Behavior</th></tr></thead><tbody>
 <tr><td><code>printer_mcp.py box</code></td><td>Return the <a href="#qidi-box-diagnostics">read-only Box diagnostics JSON</a> through the configured bridge.</td></tr>
+<tr><td><code>printer_mcp.py reload [ARGUMENTS_JSON]</code></td><td>Run the verified <a href="#example-qidi-reload">paused Box reload</a> through the bridge client.</td></tr>
 <tr><td><code>printer_mcp.py TOOL [ARGUMENTS_JSON] [--arguments-file PATH]</code></td><td>Invoke a tool in the <code>qidi_max4</code> allowlist from <code>~/.codex/config.toml</code>. Arguments default to <code>{}</code>. A UTF-8 JSON arguments file takes priority over the inline object.</td></tr>
 <tr><td><code>orca_alpha_cli.py [ORCA_FLAGS ...]</code></td><td>Pass flags to the separate Orca Alpha executable. Use <code>--help</code> for the wrapper and <code>--orca-help</code> for the executable. The wrapper owns <code>--datadir</code> and uses the workspace’s <code>config/orca-alpha-mcp-data/</code> directory.</td></tr>
 <tr><td><code>orca_alpha_mcp.py list</code></td><td>List the configured Alpha tool schemas.</td></tr>
@@ -864,7 +1101,9 @@ qidi tune --help</code></pre></div>
   ./modeling-venv/bin/python -B qidi.py backup --help
   ./modeling-venv/bin/python -B qidi.py refill --help
   ./modeling-venv/bin/python -B qidi.py pause --help
+  ./modeling-venv/bin/python -B qidi.py reload --help
   ./modeling-venv/bin/python -B qidi.py resume --help
+  ./modeling-venv/bin/python -B qidi.py restart --help
   ./modeling-venv/bin/python -B qidi.py cancel --help
 )</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Legacy print subcommands</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(
