@@ -399,8 +399,251 @@ qidi tune --help</code></pre></div>
 <h4 id="qidi-box-diagnostics"><code>qidi box</code></h4>
 <p>Use this read-only check when a slot, backup, or refill change is blocked, or to review a write whose readback failed. It shows the selected route and loaded slot, which spools are inserted, known filament metadata, matching and preferred backups, Auto-Refill, and firmware activity. <code>Box readiness</code> applies to changing Box settings.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read Box inventory and readiness in iTerm</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box</code></pre></div>
-<p>In JSON, <code>ready</code> reports whether the snapshot cleared the Box change checks. Each <code>blockers</code> entry contains the firmware <code>field</code>, observed <code>value</code>, and <code>reason</code>. Look in <code>observed</code> for the reported print state, Box task queue and step, Box warnings, and Box-related saved variables. Older firmware may omit optional objects or attributes. A successful read can report <code>ready: false</code>, so inspect <code>ready</code> and <code>blockers</code> when automating a Box change.</p>
+<p>In JSON, inspect <code>ready</code> and <code>blockers</code> before changing Box settings. Each blocker includes the firmware <code>field</code>, observed <code>value</code>, and <code>reason</code>. The top-level <code>task</code> summarizes <code>current_step</code>, <code>current_queue</code>, <code>flow_id</code>, and <code>is_paused</code> when reported. <code>observed</code> retains reported firmware fields and omits offline Boxes, empty slots, and unpopulated data. <code>slots</code> still lists the detected physical inventory. Older firmware may omit optional fields.</p>
 <div class="snippet"><div class="snippet-bar"><span>Read the structured Box snapshot</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
+<h5 id="qidi-box-busy-example">Read a busy Box snapshot and decide when to retry</h5>
+<p>This is the complete <code>qidi box --json</code> output from the offline busy-state test in <code>test_qidi.py</code>. The read succeeded and reported <code>"ready": false</code>.</p>
+<ul>
+<li><code>print_stats.state</code> is <code>printing</code> and <code>virtual_sdcard.is_active</code> is <code>true</code>, so a print job is still active.</li>
+<li><code>print_stats_manager.main_status</code> is <code>filament_load_6</code>. The Box reports active tool change and <code>operate_state</code> of <code>2</code>.</li>
+<li>For flow <code>load-17</code>, <code>current_step</code> is <code>BOX_CUT</code> and the queue lists <code>BOX_CUT</code>, <code>BOX_UNLOAD</code>, and <code>BOX_LOAD</code>. <code>is_paused</code> is <code>true</code>. The warning <code>Feed path blocked</code> gives context for inspecting the printer.</li>
+</ul>
+<p>Let the print and the Box operation finish. If the Box is paused or showing a feed-path warning, check the printer and clear the reported issue before retrying. Run <code>qidi box --json</code> again and wait for <code>"ready": true</code> and an empty <code>blockers</code> list. After a timeout or unconfirmed change, first inspect the physical feed and the current route, backup, or Auto-Refill setting to see whether the original command took effect.</p>
+<details><summary>Full offline busy-state JSON</summary>
+<div class="snippet"><pre tabindex="0"><code id="qidi-box-busy-output">{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;printing&quot;
+    },
+    {
+      &quot;field&quot;: &quot;virtual_sdcard.is_active&quot;,
+      &quot;reason&quot;: &quot;expected an inactive virtual SD card&quot;,
+      &quot;value&quot;: true
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;filament_load_6&quot;
+    },
+    {
+      &quot;field&quot;: &quot;box_extras.operation.operate_state&quot;,
+      &quot;reason&quot;: &quot;Box operation is still active&quot;,
+      &quot;value&quot;: 2
+    },
+    {
+      &quot;field&quot;: &quot;box_extras.is_tool_change&quot;,
+      &quot;reason&quot;: &quot;Box tool change is still active&quot;,
+      &quot;value&quot;: true
+    },
+    {
+      &quot;field&quot;: &quot;multi_color_controller.task.current_queue&quot;,
+      &quot;reason&quot;: &quot;Box task queue is still running&quot;,
+      &quot;value&quot;: [
+        &quot;BOX_CUT&quot;,
+        &quot;BOX_UNLOAD&quot;,
+        &quot;BOX_LOAD&quot;
+      ]
+    },
+    {
+      &quot;field&quot;: &quot;multi_color_controller.task.is_paused&quot;,
+      &quot;reason&quot;: &quot;Box task is paused&quot;,
+      &quot;value&quot;: true
+    },
+    {
+      &quot;field&quot;: &quot;multi_color_controller.task.current_step&quot;,
+      &quot;reason&quot;: &quot;Box task is executing a step&quot;,
+      &quot;value&quot;: &quot;BOX_CUT&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 1,
+  &quot;matching_backups&quot;: [
+    2
+  ],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_warning_info&quot;: {
+        &quot;message&quot;: &quot;Feed path blocked&quot;
+      },
+      &quot;is_tool_change&quot;: true,
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 2
+      }
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;current&quot;: -1,
+        &quot;is_waiting_user&quot;: false,
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot0&quot;,
+        &quot;materials&quot;: {
+          &quot;slot0&quot;: {
+            &quot;color&quot;: &quot;#060606&quot;,
+            &quot;filament&quot;: {
+              &quot;filament&quot;: &quot;PLA Basic&quot;,
+              &quot;type&quot;: &quot;PLA&quot;
+            },
+            &quot;vendor&quot;: &quot;Generic&quot;
+          },
+          &quot;slot1&quot;: {
+            &quot;color&quot;: &quot;#060606&quot;,
+            &quot;filament&quot;: {
+              &quot;filament&quot;: &quot;PLA Basic&quot;,
+              &quot;type&quot;: &quot;PLA&quot;
+            },
+            &quot;vendor&quot;: &quot;Generic&quot;
+          },
+          &quot;slot2&quot;: {
+            &quot;color&quot;: &quot;#060606&quot;,
+            &quot;filament&quot;: {
+              &quot;filament&quot;: &quot;PLA Basic&quot;,
+              &quot;type&quot;: &quot;PLA&quot;
+            },
+            &quot;vendor&quot;: &quot;QIDI&quot;
+          }
+        },
+        &quot;states&quot;: {
+          &quot;slot0&quot;: 2,
+          &quot;slot1&quot;: 1,
+          &quot;slot2&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;state&quot;: &quot;printing&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;filament_load_6&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;box_count&quot;: 1,
+        &quot;color_slot0&quot;: 3,
+        &quot;color_slot1&quot;: 3,
+        &quot;color_slot2&quot;: 3,
+        &quot;enable_box&quot;: 1,
+        &quot;filament_slot0&quot;: 7,
+        &quot;filament_slot1&quot;: 7,
+        &quot;filament_slot2&quot;: 7,
+        &quot;last_load_slot&quot;: &quot;slot0&quot;,
+        &quot;slot0&quot;: 2,
+        &quot;slot1&quot;: 1,
+        &quot;slot2&quot;: 1,
+        &quot;slot_sync&quot;: &quot;slot-1&quot;,
+        &quot;value_t0&quot;: &quot;slot0&quot;,
+        &quot;value_t1&quot;: &quot;slot2&quot;,
+        &quot;vendor_slot0&quot;: 0,
+        &quot;vendor_slot1&quot;: 0,
+        &quot;vendor_slot2&quot;: 1
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: true
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;Generic&quot;
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 0
+      }
+    },
+    {
+      &quot;inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;Generic&quot;
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 0
+      }
+    },
+    {
+      &quot;inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;QIDI&quot;
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 1
+      }
+    },
+    {
+      &quot;inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: &quot;#060606&quot;,
+        &quot;filament&quot;: &quot;PLA Basic&quot;,
+        &quot;vendor&quot;: &quot;Generic&quot;
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: 3,
+        &quot;filament&quot;: 7,
+        &quot;vendor&quot;: 0
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [
+      &quot;BOX_CUT&quot;,
+      &quot;BOX_UNLOAD&quot;,
+      &quot;BOX_LOAD&quot;
+    ],
+    &quot;current_step&quot;: &quot;BOX_CUT&quot;,
+    &quot;flow_id&quot;: &quot;load-17&quot;,
+    &quot;is_paused&quot;: true
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1,
+    &quot;T1&quot;: 3
+  }
+}
+</code></pre></div>
+</details>
 <h4 id="example-qidi-ping"><code>qidi ping</code></h4>
 <p>Use when a printer command cannot connect. This checks whether the configured Moonraker <code>/server/info</code> endpoint responds within eight seconds. Use <code>qidi status</code> to check job readiness.</p>
 <div class="snippet"><div class="snippet-bar"><span>Check the Moonraker connection</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi ping</code></pre></div>
@@ -438,7 +681,7 @@ qidi tune --help</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Route T0 to physical slot 3</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot 3</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Route T0 and physically load from slot 3</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi slot 3 --load</code></pre></div>
 <h4 id="example-qidi-backup"><code>qidi backup</code></h4>
-<p>Inspect matching inserted spools and saved CLI preferences. Save one or more matching slots to restrict which candidates satisfy <code>--require-refill</code>. Clear the list to let preflight use any matching inserted spool. Firmware Auto-Refill independently matches spools by filament type, color, and vendor. <a href="https://wiki.qidi3d.com/en/QIDIBOX/basic-function">QIDI Box Basic Function</a>.</p>
+<p>Inspect matching inserted spools and saved CLI preferences. Each comparison shows the active spool’s and candidate’s filament, color, and vendor, with live values and saved firmware IDs on separate lines. For example, <code>color=2 vs color=20</code> identifies a difference in saved color. Failed preflight checks show the same comparison. Save one or more matching slots to restrict which candidates satisfy <code>--require-refill</code>. Clear the list to let preflight use any matching inserted spool. Firmware Auto-Refill independently matches spools by filament type, color, and vendor. <a href="https://wiki.qidi3d.com/en/QIDIBOX/basic-function">QIDI Box Basic Function</a>.</p>
 <div class="snippet"><div class="snippet-bar"><span>Inspect available matches and CLI preferences</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi backup</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Save slot 4 as the CLI’s backup preference</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi backup 4</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Restore automatic backup discovery in CLI preflight</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi backup --clear</code></pre></div>
