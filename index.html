@@ -92,6 +92,7 @@ footer { border-top: 1px solid var(--rule); padding-block: 1rem 1.4rem; color: v
 <li><a href="#tool-inventory">Tool inventory</a></li>
 <li><a href="#qidi-cli">QIDI command-line utility</a></li>
 <li><a href="#command-examples">Command examples</a></li>
+<li><a href="#qidi-runout-recovery">Recover from filament runout</a></li>
 <li><a href="#direct-tools">Standalone tools and integrations</a></li>
 <li><a href="#cli-help">Command-line help</a></li>
 <li><a href="#bridge-tool-examples">Bridge tool examples</a></li>
@@ -416,7 +417,7 @@ qidi tune --help</code></pre></div>
 <tr><th scope="row">Box readiness</th><td><code>"ready": false</code> with entries in <code>blockers</code>.</td><td><code>"ready": true</code> and <code>"blockers": []</code>.</td></tr>
 </tbody></table></div>
 <p>Let the print and Box operation finish. If the Box is paused or showing a feed-path warning, inspect the printer and resolve the reported issue. Run <code>qidi box --json</code> again and check for <code>"ready": true</code> and an empty <code>blockers</code> list. After a timeout or unconfirmed change, inspect the physical filament path and read back the route, backup, or Auto-Refill setting before repeating the original command.</p>
-<p>For a print that is still paused, use the <a href="#example-qidi-reload">paused reload</a> and <a href="#example-qidi-resume">resume</a> checks for that job.</p>
+<p>For a print that is still paused, follow the <a href="#qidi-runout-recovery">runout recovery walkthrough</a> for that job.</p>
 <details><summary>Full offline busy-state JSON</summary>
 <div class="snippet"><pre tabindex="0"><code id="qidi-box-busy-output">{
   &quot;active_slot&quot;: 1,
@@ -926,6 +927,242 @@ qidi tune --help</code></pre></div>
 <div class="snippet"><div class="snippet-bar"><span>Resume with the current or saved nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
 <p>If the nozzle has cooled and the job’s target cannot be recovered, supply the correct nozzle target with <code>--temp</code>. Replace the example value with the job’s temperature.</p>
 <div class="snippet"><div class="snippet-bar"><span>Resume with the confirmed job nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume --temp 215</code></pre></div>
+<h4 id="qidi-runout-recovery">Recover a paused print after filament runout</h4>
+<p>Use these commands one step at a time after the Max4 pauses for a Box runout. The offline example uses physical slot 2 as the replacement. Check the active filename with <code>qidi status</code> and use the slot holding the correct filament for your job.</p>
+<h5>1. Read the Box sensors</h5>
+<div class="snippet"><div class="snippet-bar"><span>Check the Box before feeding</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box</code></pre></div>
+<p>Confirm the print is <code>paused</code> and the Box operation state is <code>0</code>. Check for an active or paused Box task and resolve any reported feed warning on the printer. <code>Box readiness blocked</code> is expected for idle-only changes while the print is paused. Reload checks the paused job and the Box separately.</p>
+<div class="snippet"><div class="snippet-bar"><span>Offline output excerpt</span></div><pre tabindex="0"><code id="runout-sensors-output">Box loaded      Slot 1 (slot0)
+Slot 1 (slot0)  empty | intake clear | filament path detected | runout button triggered
+Slot 2 (slot1)  inserted | intake detected | filament path clear | runout button clear
+  print_stats.state = &quot;paused&quot; (expected standby, complete, or cancelled)
+  virtual_sdcard.is_active = false
+  multi_color_controller.operation.operate_state = 0</code></pre></div>
+<p>Slot 1 has a clear intake and filament farther down the path, which can be a remnant. Slot 2 has filament at the intake and a clear path, which is consistent with a staged replacement. Check that the replacement is the same material for the job and can unwind freely. If a red Box light or a feed warning persists, inspect the printer before sending a reload. <a href="https://wiki.qidi3d.com/en/QIDIBOX/box-led-light">QIDI Box indicator guide</a>.</p>
+<h5>2. Feed the replacement while the job stays paused</h5>
+<div class="snippet"><div class="snippet-bar"><span>Reload from physical slot 2</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi reload --slot 2</code></pre></div>
+<p>Use the physical slot number printed by <code>qidi box</code>. The example uses the job’s saved 215&nbsp;°C target. If no target can be recovered, add <code>--temp</code> with the job’s known nozzle temperature. If reload times out or reports a mismatch, inspect the feed path and read the Box again before deciding whether to retry.</p>
+<div class="snippet"><div class="snippet-bar"><span>Offline reload output</span></div><pre tabindex="0"><code id="runout-reload-output">Verified reload from Slot 2 (slot1). The print is still paused.</code></pre></div>
+<h5>3. Verify the loaded slot and toolhead</h5>
+<div class="snippet"><div class="snippet-bar"><span>Read back the paused job and loaded filament</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi box --json</code></pre></div>
+<p>Check that <code>loaded_slot</code> is the intended physical slot, <code>loaded_confirmed</code> and <code>toolhead_filament_detected</code> are true, and the same print is still paused. Check that the Box operation has settled and its queue is clear. Inspect the printer if these readings disagree.</p>
+<div class="snippet"><div class="snippet-bar"><span>Offline JSON excerpt</span></div><pre tabindex="0"><code id="runout-readback-output">  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 2,
+  …
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+  …
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  …
+  &quot;toolhead_filament_detected&quot;: true</code></pre></div>
+<h5>4. Resume and confirm the same job is printing</h5>
+<div class="snippet"><div class="snippet-bar"><span>Resume at the current or saved nozzle target</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi resume</code></pre></div>
+<p>Allow the resume macro time to finish. Wait for <code>Confirmed printing</code> with the same filename, then check extrusion at the printer. If the job re-pauses or resume remains unconfirmed, read the console messages and run <code>qidi status</code> before trying again.</p>
+<p>In this offline test, the resume request times out while the macro runs. The CLI polls until it sees two consecutive <code>printing</code> readings for the same job.</p>
+<div class="snippet"><div class="snippet-bar"><span>Offline resume output</span></div><pre tabindex="0"><code id="runout-resume-output">Requesting resume for runout-demo.gcode.
+Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
+<details><summary>Full captured offline runout transcript</summary>
+<div class="snippet"><pre tabindex="0"><code id="runout-full-transcript">$ qidi box
+Box readiness   blocked
+Box active      Slot 1 (slot0) via T0
+Box loaded      Slot 1 (slot0)
+Auto-refill     OFF
+Backup slots    (none matching)
+Backup prefs    (automatic)
+Slot 1 (slot0)  empty | intake clear | filament path detected | runout button triggered
+Slot 2 (slot1)  inserted | intake detected | filament path clear | runout button clear
+Slot 3 (slot2)  unconfirmed | intake unknown | filament path unknown | runout button unknown
+Slot 4 (slot3)  unconfirmed | intake unknown | filament path unknown | runout button unknown
+Box task step   BOX_IDLE
+Firmware state
+  print_stats.state = &quot;paused&quot; (expected standby, complete, or cancelled)
+  print_stats_manager.main_status = &quot;pausing&quot; (printer is still in a firmware operation)
+  webhooks.state = &quot;ready&quot;
+  virtual_sdcard.is_active = false
+  multi_color_controller.hardware.connected = true
+  multi_color_controller.hardware.box_count = 1
+  multi_color_controller.system.ready = true
+  multi_color_controller.operation.operate_state = 0
+  multi_color_controller.task.current_step = &quot;BOX_IDLE&quot;
+  multi_color_controller.task.current_queue = []
+  multi_color_controller.task.is_paused = false
+
+$ qidi reload --slot 2
+Verified reload from Slot 2 (slot1). The print is still paused.
+
+$ qidi box --json
+{
+  &quot;active_slot&quot;: 1,
+  &quot;auto_refill&quot;: false,
+  &quot;available&quot;: true,
+  &quot;blockers&quot;: [
+    {
+      &quot;field&quot;: &quot;print_stats.state&quot;,
+      &quot;reason&quot;: &quot;expected standby, complete, or cancelled&quot;,
+      &quot;value&quot;: &quot;paused&quot;
+    },
+    {
+      &quot;field&quot;: &quot;print_stats_manager.main_status&quot;,
+      &quot;reason&quot;: &quot;printer is still in a firmware operation&quot;,
+      &quot;value&quot;: &quot;pausing&quot;
+    }
+  ],
+  &quot;configured_backups&quot;: [],
+  &quot;eventtime&quot;: null,
+  &quot;external_feed&quot;: false,
+  &quot;loaded_confirmed&quot;: true,
+  &quot;loaded_slot&quot;: 2,
+  &quot;matching_backups&quot;: [],
+  &quot;observed&quot;: {
+    &quot;box_extras&quot;: {
+      &quot;box_inserted_1&quot;: 1,
+      &quot;filament_inserted_1&quot;: 1
+    },
+    &quot;box_stepper slot1&quot;: {
+      &quot;runout_button&quot;: 0
+    },
+    &quot;filament_switch_sensor filament_switch_sensor&quot;: {
+      &quot;filament_detected&quot;: true
+    },
+    &quot;multi_color_controller&quot;: {
+      &quot;hardware&quot;: {
+        &quot;box_count&quot;: 1,
+        &quot;connected&quot;: true
+      },
+      &quot;operation&quot;: {
+        &quot;operate_state&quot;: 0
+      },
+      &quot;slots&quot;: {
+        &quot;last_loaded&quot;: &quot;slot1&quot;,
+        &quot;states&quot;: {
+          &quot;slot1&quot;: 1
+        }
+      },
+      &quot;system&quot;: {
+        &quot;ready&quot;: true
+      }
+    },
+    &quot;print_stats&quot;: {
+      &quot;filename&quot;: &quot;runout-demo.gcode&quot;,
+      &quot;state&quot;: &quot;paused&quot;
+    },
+    &quot;print_stats_manager&quot;: {
+      &quot;main_status&quot;: &quot;pausing&quot;
+    },
+    &quot;save_variables&quot;: {
+      &quot;variables&quot;: {
+        &quot;auto_reload_detect&quot;: 0,
+        &quot;enable_box&quot;: 1,
+        &quot;value_t0&quot;: &quot;slot0&quot;
+      }
+    },
+    &quot;virtual_sdcard&quot;: {
+      &quot;is_active&quot;: false
+    },
+    &quot;webhooks&quot;: {
+      &quot;state&quot;: &quot;ready&quot;
+    }
+  },
+  &quot;ready&quot;: false,
+  &quot;selected_external&quot;: false,
+  &quot;selected_slot&quot;: 1,
+  &quot;slots&quot;: [
+    {
+      &quot;filament_inserted&quot;: false,
+      &quot;inserted&quot;: false,
+      &quot;intake_inserted&quot;: false,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot0&quot;,
+      &quot;physical_slot&quot;: 1,
+      &quot;runout_button&quot;: true,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: true,
+      &quot;inserted&quot;: true,
+      &quot;intake_inserted&quot;: true,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot1&quot;,
+      &quot;physical_slot&quot;: 2,
+      &quot;runout_button&quot;: false,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot2&quot;,
+      &quot;physical_slot&quot;: 3,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    },
+    {
+      &quot;filament_inserted&quot;: null,
+      &quot;inserted&quot;: null,
+      &quot;intake_inserted&quot;: null,
+      &quot;live_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      },
+      &quot;name&quot;: &quot;slot3&quot;,
+      &quot;physical_slot&quot;: 4,
+      &quot;runout_button&quot;: null,
+      &quot;saved_material&quot;: {
+        &quot;color&quot;: null,
+        &quot;filament&quot;: null,
+        &quot;vendor&quot;: null
+      }
+    }
+  ],
+  &quot;task&quot;: {
+    &quot;current_queue&quot;: [],
+    &quot;current_step&quot;: &quot;BOX_IDLE&quot;,
+    &quot;is_paused&quot;: false
+  },
+  &quot;tool_slots&quot;: {
+    &quot;T0&quot;: 1
+  },
+  &quot;toolhead_filament_detected&quot;: true
+}
+
+$ qidi resume
+Requesting resume for runout-demo.gcode.
+Confirmed printing for runout-demo.gcode (nozzle 215 °C).</code></pre></div>
+</details>
+<div class="snippet"><div class="snippet-bar"><span>Rerun the walkthrough test with mocked printer calls</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>(cd "$HOME/Documents/QIDI Max4/tools" &amp;&amp;
+  ./modeling-venv/bin/python3 -B -m unittest -v test_qidi_runout)</code></pre></div>
 <h4 id="example-qidi-cancel"><code>qidi cancel</code></h4>
 <p>Use only after you’ve decided to end the active job. Replace <code>EXACT_FILENAME.gcode</code> with the full filename shown by <code>qidi status</code>. The command checks the name against the active job before cancelling it.</p>
 <div class="snippet"><div class="snippet-bar"><span>Cancel the named job</span><button type="button" class="copy" hidden>Copy</button></div><pre tabindex="0"><code>qidi cancel --yes --filename 'EXACT_FILENAME.gcode'</code></pre></div>
