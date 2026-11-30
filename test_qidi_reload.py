@@ -82,6 +82,22 @@ class PausedReloadTests(unittest.TestCase):
         self.assertEqual(self.printer.status["print_stats"]["state"], "paused")
         self.assertNotIn("moonraker_print_resume", self.printer.call_log)
 
+    def test_reload_accepts_pid_overshoot_after_reheating(self):
+        call = self.printer.call
+
+        def overshoot(tool, params, *, timeout):
+            reply = call(tool, params, timeout=timeout)
+            if params.get("script") == "M109 S200":
+                self.printer.status["extruder"]["temperature"] = 203.5
+            return reply
+
+        with patch.object(self.printer, "call", side_effect=overshoot):
+            self.assertEqual(reload_paused(self.printer, slot=2, temperature=200), 2)
+        self.assertEqual(self.printer.scripts, ["M109 S200", "LOAD_FILAMENT_CONTROL SLOT=1"])
+        self.assertEqual(self.printer.status["extruder"], {
+            "temperature": 203.5, "target": 200, "can_extrude": True,
+        })
+
     def test_legacy_native_load_uses_confirmed_slot_and_explicit_temperature(self):
         del self.printer.commands["LOAD_FILAMENT_CONTROL"]
         self.printer.status["multi_color_controller"]["slots"]["last_loaded"] = "slot1"
@@ -195,6 +211,94 @@ class PausedReloadTests(unittest.TestCase):
         ):
             reload_paused(self.printer, slot=2)
         self.assertEqual(self.printer.scripts.count("LOAD_FILAMENT_CONTROL SLOT=1"), 1)
+
+    def test_reports_which_outgoing_sensor_remains_occupied_after_unload(self):
+        for toolhead, path in ((True, False), (False, True), (True, True)):
+            with self.subTest(toolhead=toolhead, path=path):
+                printer = PausedPrinter()
+                printer.confirm_load = False
+                printer.status[TOOLHEAD_SENSOR]["filament_detected"] = True
+                printer.status["box_extras"]["filament_inserted_0"] = 1
+                controller = printer.status["multi_color_controller"]
+
+                def start_unload(_):
+                    controller["task"] = {"step": {"name": "BOX_UNLOAD"}, "queue": ["BOX_LOAD"]}
+                    controller["operation"]["operate_state"] = 2
+
+                def finish_unload(_):
+                    controller["task"] = {"step": "BOX_IDLE", "queue": []}
+                    controller["operation"]["operate_state"] = 0
+                    printer.status["box_extras"]["filament_inserted_0"] = int(path)
+                    printer.status[TOOLHEAD_SENSOR]["filament_detected"] = int(toolhead)
+
+                printer.after_load = start_unload
+                with patch("qidi_reload.monotonic", side_effect=[0, 1]), patch(
+                    "qidi_reload.sleep", side_effect=finish_unload
+                ) as wait, self.assertRaisesRegex(JobError, "failed BOX_UNLOAD from Slot 1") as caught:
+                    reload_paused(printer, slot=2)
+                wait.assert_called_once()
+                diagnosis = str(caught.exception).split("Possible detached filament tail", 1)[1]
+                self.assertEqual("toolhead sensor" in diagnosis, toolhead)
+                self.assertEqual("slot 1 filament path sensor" in diagnosis, path)
+                self.assertIn("PTFE tube or hub", diagnosis)
+                self.assertEqual(printer.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
+                self.assertEqual(printer.status["print_stats"]["state"], "paused")
+
+    def test_stalled_unload_reports_retained_tail_without_purge(self):
+        printer = self.printer
+        printer.confirm_load = False
+        printer.status["box_extras"].update(box_inserted_0=0, filament_inserted_0=1)
+        printer.status[TOOLHEAD_SENSOR]["filament_detected"] = True
+
+        def stall_unload(status):
+            controller = status["multi_color_controller"]
+            controller["task"] = {"current_step": "BOX_UNLOAD", "current_queue": ["BOX_LOAD"]}
+            controller["operation"]["operate_state"] = 2
+
+        printer.after_load = stall_unload
+        with patch("qidi_reload.monotonic", side_effect=[0, 100]), self.assertRaisesRegex(
+            JobError, "slot 1 filament path sensor and toolhead sensor"
+        ):
+            reload_paused(printer, slot=2, purge=True)
+        self.assertEqual(printer.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
+
+    def test_reports_rewind_fault_when_native_command_returns_after_unload(self):
+        printer = self.printer
+        printer.confirm_load = False
+        printer.status[TOOLHEAD_SENSOR]["filament_detected"] = True
+        printer.status["box_extras"]["filament_inserted_0"] = 1
+        printer.after_load = lambda status: status["box_extras"].update(box_warning_info="QDE_004_025")
+        with patch("qidi_reload.sleep") as wait, self.assertRaisesRegex(
+            JobError, "slot 1 filament path sensor and toolhead sensor"
+        ) as caught:
+            reload_paused(printer, slot=2)
+        wait.assert_not_called()
+        self.assertIn("QDE_004_025", str(caught.exception))
+        self.assertEqual(printer.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
+
+    def test_load_after_normal_unload_accepts_filament_from_the_new_slot(self):
+        printer = self.printer
+        printer.confirm_load = False
+        printer.status["box_extras"].update(box_inserted_0=0, filament_inserted_0=1)
+        printer.status[TOOLHEAD_SENSOR]["filament_detected"] = True
+        controller = printer.status["multi_color_controller"]
+
+        def start_unload(_):
+            controller["task"] = {"current_step": "BOX_UNLOAD", "current_queue": ["BOX_LOAD"]}
+            controller["operation"]["operate_state"] = 2
+
+        def finish_load(_):
+            controller["task"] = {"current_step": "BOX_IDLE", "current_queue": []}
+            controller["operation"]["operate_state"] = 0
+            controller["slots"]["last_loaded"] = "slot1"
+            printer.status["box_extras"].update(filament_inserted_0=0, filament_inserted_1=1)
+
+        printer.after_load = start_unload
+        with patch("qidi_reload.monotonic", side_effect=[0, 1]), patch(
+            "qidi_reload.sleep", side_effect=finish_load
+        ):
+            self.assertEqual(reload_paused(printer, slot=2), 2)
+        self.assertEqual(printer.scripts, ["M109 S215", "LOAD_FILAMENT_CONTROL SLOT=1"])
 
     def test_purge_extrudes_once_with_modal_state_preserved(self):
         self.assertEqual(reload_paused(self.printer, purge=True), 1)

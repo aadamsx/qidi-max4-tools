@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from qidi_box import JobError
-from qidi_resume import RESUME_MACRO, resume_print
+from qidi_resume import RESUME_MACRO, at_temperature, resume_print
 
 
 FILENAME = "offline-example.gcode"
@@ -90,11 +90,34 @@ class ResumeTests(unittest.TestCase):
             ("moonraker_print_resume", {}),
         ])
 
+    def test_overshoot_passes_after_heating_and_at_final_readback(self):
+        initial = snapshot(target=0, actual=50, saved=200)
+        hot = snapshot(target=200, actual=203.5, saved=200)
+        printing = snapshot(state="printing", phase="printing", target=200, actual=203.5, saved=0)
+        printer = ResumePrinter([initial, hot, hot, printing, printing])
+
+        resume_print(printer, 200)
+
+        self.assertEqual(printer.actions, [
+            ("moonraker_gcode_script", {"script": "M109 S200"}),
+            ("moonraker_print_resume", {}),
+        ])
+        self.assertIn("Confirmed printing", self.output.getvalue())
+
+    def test_matching_overshoot_needs_extrusion_permission(self):
+        status = snapshot(target=200, actual=203.5, saved=200)
+        self.assertTrue(at_temperature(status, 200))
+        status["extruder"]["can_extrude"] = False
+        self.assertFalse(at_temperature(status, 200))
+        del status["extruder"]["can_extrude"]
+        self.assertFalse(at_temperature(status, 200))
+
     def test_lower_target_waits_until_the_nozzle_has_cooled(self):
+        initial = snapshot(target=245, actual=245, saved=210)
         hot = snapshot(target=210, actual=245, saved=210)
         cool = snapshot(target=210, actual=211, saved=210)
         printing = snapshot(state="printing", phase="printing", target=210, actual=210, saved=0)
-        printer = ResumePrinter([hot, hot, cool, cool, printing, printing],
+        printer = ResumePrinter([initial, hot, cool, cool, printing, printing],
                                 heat_error=JobError("Temperature wait session timed out"))
 
         resume_print(printer, 210)

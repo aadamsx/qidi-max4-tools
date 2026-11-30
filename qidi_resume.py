@@ -22,6 +22,7 @@ RESUME_OBJECTS = {
 POLL_INTERVAL = 2
 HEAT_TIMEOUT = 150
 RESUME_TIMEOUT = 90
+NOZZLE_TOLERANCE = 2
 CONSOLE_FAULT = re.compile(r"(?:^|^//\s*)(?:!!|QD[EWF]_\d+_\d+|please load filament\b|cannot resume\b)", re.I)
 
 
@@ -170,20 +171,26 @@ def poll_until(printer, timeout):
             time.sleep(min(POLL_INTERVAL, remaining))
 
 
-def at_temperature(status, target):
+def at_temperature(status, target, *, cooling=False):
     actual = number(field(status, "extruder", "temperature"))
     return (same_target(field(status, "extruder", "target"), target)
-            and actual is not None and abs(actual - target) <= 2
-            and field(status, "extruder", "can_extrude") not in (False, 0))
+            and actual is not None and actual >= target - NOZZLE_TOLERANCE
+            and (not cooling or actual <= target + NOZZLE_TOLERANCE)
+            and field(status, "extruder", "can_extrude") in (True, 1))
 
 
-def prepare_resume(printer, status, filename, target):
-    if not at_temperature(status, target):
+def lowering_nozzle_target(status, target):
+    current = number(field(status, "extruder", "target"))
+    return current is not None and current > target and not same_target(current, target)
+
+
+def prepare_resume(printer, status, filename, target, *, cooling):
+    if not at_temperature(status, target, cooling=cooling):
         print(f"Waiting for nozzle to reach {target:g} °C for {filename}.", flush=True)
         request_error = request_once(printer, "moonraker_gcode_script", {"script": f"M109 S{target:g}"}, timeout=10)
         for latest in poll_until(printer, HEAT_TIMEOUT):
             require_paused(latest, filename)
-            if at_temperature(latest, target):
+            if at_temperature(latest, target, cooling=cooling):
                 status = latest
                 break
         else:
@@ -209,11 +216,12 @@ def resume_print(printer, temperature=None):
         raise JobError("No active filename is available for resume.")
     require_paused(status, filename)
     target = validate_nozzle_target(status, saved_nozzle_target(status) if temperature is None else temperature)
-    prepare_resume(printer, status, filename, target)
+    cooling = lowering_nozzle_target(status, target)
+    prepare_resume(printer, status, filename, target, cooling=cooling)
     baseline = console_messages(printer)
     status = read_resume_status(printer)
     require_paused(status, filename)
-    if not at_temperature(status, target):
+    if not at_temperature(status, target, cooling=cooling):
         raise JobError("The nozzle target or temperature changed before resume. Check qidi status.")
     saved = field(status, RESUME_MACRO, "saved_extruder_temp")
     if saved is not None and not same_target(saved, target):

@@ -3,8 +3,10 @@
 import math
 from time import monotonic, sleep
 
-from qidi_box import JobError, SLOTS_PER_BOX, TOOLHEAD_SENSOR, read_box_snapshot, slot_label, slot_name
-from qidi_resume import RESUME_MACRO, at_temperature, saved_nozzle_target, validate_nozzle_target
+from qidi_box import (
+    JobError, SLOTS_PER_BOX, TOOLHEAD_SENSOR, read_box_snapshot, slot_label, slot_name, task_step_name,
+)
+from qidi_resume import RESUME_MACRO, at_temperature, lowering_nozzle_target, saved_nozzle_target, validate_nozzle_target
 
 
 PARK_MACRO = "gcode_macro _km_globals"
@@ -12,6 +14,7 @@ OPERATE_STATE = "multi_color_controller.operation.operate_state"
 LOAD_COMMANDS = ("LOAD_FILAMENT_CONTROL", "E_LOAD")
 SETTLE_TIMEOUT = 90
 POLL_INTERVAL = 2
+REWIND_FAULT_CODES = ("QDE_004_004", "QDE_004_008", "QDE_004_009", "QDE_004_025")
 RELOAD_OBJECTS = {
     "pause_resume": ["is_paused"],
     "extruder": ["temperature", "target", "can_extrude"],
@@ -114,22 +117,24 @@ def _require_park(snapshot):
 def _load_signals(snapshot, number):
     box = snapshot.box
     slot = box.slots.get(number) if box else None
+    toolhead = snapshot.value(f"{TOOLHEAD_SENSOR}.filament_detected")
     return (
         box.loaded_slot if box and box.loaded_confirmed else None,
-        snapshot.value(f"{TOOLHEAD_SENSOR}.filament_detected"),
+        bool(toolhead) if type(toolhead) in (int, bool) and toolhead in (0, 1) else None,
         slot.filament_inserted if slot else None,
         snapshot.value("multi_color_controller.task.flow_id"),
     )
-
-
-def _ready_for_purge(snapshot, target):
-    return at_temperature(snapshot.status, target) and snapshot.value("extruder.can_extrude") is True
 
 
 def _wait_loaded(read, filename, number, request_error, *, before=None):
     deadline = monotonic() + SETTLE_TIMEOUT
     last_details = "No Box status was available."
     fresh = before is None or before[:2] != (number, True)
+    outgoing = before[0] if before else None
+    previous_head_detected = before is not None and before[1] is True
+    head_cleared = False
+    saw_unload = saw_following_load = False
+    remnant_sensors = []
     while True:
         try:
             snapshot = read()
@@ -148,8 +153,35 @@ def _wait_loaded(read, filename, number, request_error, *, before=None):
                          or nozzle is False
                          or isinstance(path, bool) and isinstance(before[2], bool) and path != before[2]
                          or flow not in (None, "", 0) and flow != before[3])
-            if (slot and slot.online is not False and not blockers and type(state) is int and state == 0
-                    and native == number and nozzle is True and fresh):
+            task = snapshot.task_fields()
+            step = task_step_name(task.get("current_step", (None, None))[1])
+            if step is None:
+                step = task_step_name(snapshot.value("print_stats_manager.current_step"))
+            step = step.strip().upper() if step else None
+            saw_unload |= step == "BOX_UNLOAD"
+            saw_following_load |= saw_unload and step == "BOX_LOAD"
+            head_cleared |= nozzle is False
+            # A new flow alone cannot verify a same-slot reload observed rewinding the old filament.
+            confirmed_feed = (native == number and nozzle is True and fresh
+                              and (outgoing != number or not saw_unload or head_cleared or saw_following_load))
+            idle = not blockers and type(state) is int and state == 0 and step not in ("BOX_UNLOAD", "BOX_LOAD")
+            old_slot = box.slots.get(outgoing) if box and outgoing is not None else None
+            rewind_fault = any(code in str(value).upper() for value in (
+                snapshot.value("multi_color_controller.box_warning_info"),
+                snapshot.value("box_extras.box_warning_info"),
+                snapshot.value("multi_color_controller.operation.error"),
+                snapshot.value("box_extras.operation.error"),
+            ) for code in REWIND_FAULT_CODES)
+            remnant_sensors = []
+            if old_slot and (saw_unload or rewind_fault or old_slot.intake_inserted is False):
+                if old_slot.filament_inserted is True and (
+                    not confirmed_feed or outgoing != number and old_slot.intake_inserted is False
+                ):
+                    remnant_sensors.append(f"slot {outgoing} filament path sensor")
+                if (nozzle is True and not confirmed_feed
+                        and (rewind_fault or not head_cleared and (saw_unload or previous_head_detected))):
+                    remnant_sensors.append("toolhead sensor")
+            if slot and slot.online is not False and idle and confirmed_feed and not remnant_sensors:
                 return snapshot
             last_details = (
                 f"Observed physical loaded slot={native!r}, toolhead filament_detected={nozzle!r}, "
@@ -158,13 +190,23 @@ def _wait_loaded(read, filename, number, request_error, *, before=None):
             )
             if box is None or any(issue["field"].endswith((".error", ".is_waiting_user")) for issue in blockers):
                 break
+            if remnant_sensors and (rewind_fault or saw_unload and (
+                idle or any(issue["field"].endswith(".is_paused") for issue in blockers)
+            )):
+                break
         if monotonic() >= deadline:
             break
         sleep(POLL_INTERVAL)
     request = f"{request_error}\n" if request_error else ""
     stale = "The load sensors and task flow did not change from the pre-load state.\n" if not fresh else ""
-    raise JobError(f"Reload from {slot_label(number)} could not be confirmed.\n{request}{stale}{last_details}\n"
-                   "Check the physical feed and run qidi box --json before retrying.")
+    detail = "Check the physical feed and run qidi box --json before retrying."
+    if remnant_sensors:
+        detail = (f"Possible detached filament tail or failed BOX_UNLOAD from {slot_label(outgoing)}: "
+                  f"filament still detected by the {' and '.join(remnant_sensors)}. "
+                  "Keep the job paused. Wait for the Box to stop, then clear the loose tail from the PTFE tube or hub. "
+                  "Use the printer's unload procedure if the extruder still holds it. "
+                  "Run qidi box --json to verify the sensor clears before retrying.")
+    raise JobError(f"Reload from {slot_label(number)} could not be confirmed.\n{request}{stale}{last_details}\n{detail}")
 
 
 def reload_paused(printer, slot=None, temperature=None, purge=False):
@@ -194,13 +236,14 @@ def reload_paused(printer, slot=None, temperature=None, purge=False):
     _slot_intake(snapshot, number)
     requested = temperature if temperature is not None else saved_nozzle_target(snapshot.status)
     target = validate_nozzle_target(snapshot.status, requested)
-    if not at_temperature(snapshot.status, target):
+    cooling = lowering_nozzle_target(snapshot.status, target)
+    if not at_temperature(snapshot.status, target, cooling=cooling):
         if error := _command_error(printer, f"M109 S{target:g}", 180):
             raise JobError(f"Could not confirm nozzle heating to {target:g}°C. {error} Check the printer before retrying.")
         snapshot = read()
         _same_pause(snapshot, filename)
         _slot_intake(snapshot, number)
-        if not at_temperature(snapshot.status, target):
+        if not at_temperature(snapshot.status, target, cooling=cooling):
             observed = snapshot.value("extruder")
             raise JobError(f"Could not verify nozzle heating to {target:g}°C. Observed {observed!r}.")
 
@@ -213,12 +256,12 @@ def reload_paused(printer, slot=None, temperature=None, purge=False):
     snapshot = _wait_loaded(read, filename, number, request_error, before=before)
     if purge:
         _require_park(snapshot)
-        if not _ready_for_purge(snapshot, target):
+        if not at_temperature(snapshot.status, target, cooling=cooling):
             if error := _command_error(printer, f"M109 S{target:g}", 180):
                 raise JobError(f"Reload was verified. Could not heat for purge at {target:g}°C. {error}")
             snapshot = _wait_loaded(read, filename, number, None)
             _require_park(snapshot)
-            if not _ready_for_purge(snapshot, target):
+            if not at_temperature(snapshot.status, target, cooling=cooling):
                 raise JobError(f"Reload was verified. Could not confirm extrusion temperature for purge at {target:g}°C.")
         if error := _command_error(printer, PURGE_SCRIPT, 30):
             raise JobError(f"Reload was verified. Purge could not be confirmed. {error} Check printer state.")
